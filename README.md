@@ -5,11 +5,11 @@
   <p>需要时打开，问完后收起，继续手头的事。</p>
   <p>ChatGPT · Claude · Gemini · DeepSeek · Grok · 豆包</p>
   <p>
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.11/TapAsk-0.1.11-macOS.dmg"><strong>下载 macOS</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.11/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.11/TapAsk-win-Portable.zip">Windows 便携版</a>
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-0.1.12-macOS.dmg"><strong>下载 macOS</strong></a> ·
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-win-Portable.zip">Windows 便携版</a>
   </p>
-  <p>当前下载为 0.1.11 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
+  <p>当前下载为 0.1.12 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
 </div>
 
 ## TapAsk 能做什么
@@ -26,8 +26,8 @@ TapAsk 把六家 AI 网站放在同一个小窗口里。你可以在写代码、
 
 | 平台 | 下载 | 系统要求 |
 | --- | --- | --- |
-| macOS | [通用安装包](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.11/TapAsk-0.1.11-macOS.dmg) | macOS 14 或更高版本，支持 Apple 芯片和 Intel |
-| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.11/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.11/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
+| macOS | [通用安装包](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-0.1.12-macOS.dmg) | macOS 14 或更高版本，支持 Apple 芯片和 Intel |
+| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
 
 ### macOS
 
@@ -65,7 +65,9 @@ xattr -dr com.apple.quarantine /Applications/TapAsk.app
 
 表中显示默认的呼出快捷键，服务商编号随菜单中的排序变化。右键菜单栏或托盘图标可以选择服务商，也可以调整排序、快捷键、自启与更新。
 
-拖动浮窗顶部中央的短白条可以移动窗口，拖动边缘可以调整大小。
+拖动浮窗顶部中央的短白条可以移动窗口，拖动边缘可以调整大小。Mac 上也可以右键白条，切换服务商、重新加载或打开快捷键及排序设置。
+
+Windows 主窗口和登录弹窗支持 Ctrl+F 查找、Ctrl+加号/减号缩放，以及 Ctrl+0 恢复 100%。如果此前已将这些组合设为全局呼出键，仍会优先呼出 TapAsk。
 
 ## 常见问题
 
