@@ -106,6 +106,7 @@ internal sealed class ProviderSession : IDisposable
             };
             View.KeyDown += (_, e) =>
             {
+                if (WebPageShortcuts.Handle(View, e)) return;
                 var keyData = e.KeyData;
                 if ((keyData & Keys.Modifiers) == Keys.Control &&
                     (e.KeyCode is >= Keys.D1 and <= Keys.D6 or Keys.R or Keys.Oemcomma))

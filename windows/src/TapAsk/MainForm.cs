@@ -11,6 +11,7 @@ internal sealed class MainForm : Form
 {
     private const int WmHotkey = 0x0312, WsExToolWindow = 0x80;
     private const int WmNcCalcSize = 0x0083, WmNcHitTest = 0x0084;
+    private const string CheckUpdateKey = "check-update", InstallUpdateKey = "install-update";
     private readonly NotifyIcon tray;
     private Icon trayIcon;
     private readonly NativeTrayMenu menu = new();
@@ -53,6 +54,7 @@ internal sealed class MainForm : Form
         suppressInitialShow = startHidden;
         settings = settingsStore ?? new SettingsStore();
         updater = new AppUpdater(settings);
+        updater.StateChanged += OnUpdateStateChanged;
         Text = "TapAsk";
         ClientSize = new Size(480, 720);
         MinimumSize = new Size(360, 480);
@@ -241,6 +243,7 @@ internal sealed class MainForm : Form
             maintenanceTimer.Dispose();
             noticeTimer.Dispose();
             updateTimer.Dispose();
+            updater.StateChanged -= OnUpdateStateChanged;
             loginPopup?.Dispose();
             foreach (var session in sessions.Values) session.Dispose();
             sessions.Clear();
@@ -299,7 +302,7 @@ internal sealed class MainForm : Form
         items.Add(new TrayMenuItem("自动检查并下载更新", () => updater.SetEnabled(!updater.Enabled), Checked: automatic));
         items.Add(new TrayMenuItem("设置快捷键…", () => ShowShortcutSettings(anchor)));
         items.Add(new TrayMenuItem("调整服务商顺序…", () => ShowProviderOrder(anchor)));
-        items.Add(new TrayMenuItem("检查更新…", async () => await updater.CheckAsync(interactive: true)));
+        items.Add(UpdateMenuItem(updater.State, updater.HasPendingUpdate, false, false, CheckForUpdates, InstallReadyUpdate));
         AddUpdateMenuItems(items, updater.HasPendingUpdate, InstallReadyUpdate);
         items.Add(new TrayMenuItem($"TapAsk {Application.ProductVersion}", Enabled: false));
         items.Add(TrayMenuItem.Separator);
@@ -313,7 +316,38 @@ internal sealed class MainForm : Form
     {
         if (!ready) return;
         items.Add(new TrayMenuItem("更新已下载", Enabled: false));
-        items.Add(new TrayMenuItem("立即安装并重启", install));
+        items.Add(new TrayMenuItem("立即安装并重启", install, Key: InstallUpdateKey));
+    }
+
+    internal static TrayMenuItem UpdateMenuItem(UpdateState state, bool ready, bool installItemPresent,
+                                                bool showResult, Action check, Action install)
+    {
+        if (!showResult && state is not (UpdateState.Checking or UpdateState.Downloading)) state = UpdateState.Idle;
+        return state switch
+        {
+            UpdateState.Checking => new("正在检查更新…", Enabled: false, Key: CheckUpdateKey, KeepOpen: true),
+            UpdateState.Downloading => new("正在下载更新…", Enabled: false, Key: CheckUpdateKey, KeepOpen: true),
+            UpdateState.UpToDate => new("已是最新版本（再次检查）", check, Key: CheckUpdateKey, KeepOpen: true),
+            UpdateState.Failed => new("检查或下载失败（点击重试）", check, Key: CheckUpdateKey, KeepOpen: true),
+            UpdateState.Unavailable => new("源码版不支持自动更新", Enabled: false, Key: CheckUpdateKey, KeepOpen: true),
+            UpdateState.Ready when ready && !installItemPresent => new("更新已下载，立即安装并重启", install, Key: CheckUpdateKey),
+            UpdateState.Ready when !ready => new("更新已下载", Enabled: false, Key: CheckUpdateKey, KeepOpen: true),
+            _ => new("检查更新…", check, Key: CheckUpdateKey, KeepOpen: true)
+        };
+    }
+
+    private async void CheckForUpdates() => await updater.CheckAsync(interactive: true);
+
+    private void OnUpdateStateChanged()
+    {
+        if (IsDisposed || Disposing) return;
+        try
+        {
+            bool ready = updater.State == UpdateState.Ready && updater.HasPendingUpdate;
+            menu.UpdateItem(CheckUpdateKey, UpdateMenuItem(updater.State, ready, menu.HasItem(InstallUpdateKey),
+                                                         true, CheckForUpdates, InstallReadyUpdate));
+        }
+        catch (Win32Exception ex) { NavigationLog.Write("app", "update-menu", null, ex.GetType().Name); }
     }
 
     private void InstallReadyUpdate()
@@ -487,10 +521,8 @@ internal sealed class MainForm : Form
     internal void NavigationBlocked(ProviderSession session, Uri? url, NavigationDecision decision)
     {
         if (session.Provider.Id != provider.Id || url is null || string.IsNullOrEmpty(url.IdnHost) ||
-            !noticeGate.ShouldShow("blocked", url.IdnHost, Now())) return;
-        noticeLabel.Text = decision == NavigationDecision.Browser
-            ? $"已拦截 {url.IdnHost}；可右键链接交给浏览器"
-            : $"已拦截 {url.IdnHost}：TapAsk 只打开 {provider.Name} 和常见登录页";
+            !noticeGate.ShouldShow(NavigationMessages.Kind(decision), url.IdnHost, Now())) return;
+        noticeLabel.Text = NavigationMessages.Blocked(decision, url.IdnHost, provider.Name);
         noticeLabel.Visible = true;
         noticeTimer.Stop(); noticeTimer.Start();
         RefreshInfoOverlays();

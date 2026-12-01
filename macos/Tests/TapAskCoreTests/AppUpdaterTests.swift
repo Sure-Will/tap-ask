@@ -76,7 +76,67 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertEqual(updater.checkCount, 1)
         updater.updateReadyToInstall = true
         view.refresh()
-        XCTAssertTrue(view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "更新已下载" })
+        XCTAssertTrue(view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "更新已准备好" })
+    }
+
+    @MainActor
+    func testStatusItemTracksUpdateChangesAndShowsDisplayVersion() throws {
+        _ = NSApplication.shared
+        let updater = FakeAppUpdater()
+        let owner = AppDelegate(updater: updater, websiteDataStore: .nonPersistent())
+        owner.configurePanel()
+        owner.installStatusItem()
+        let statusItem = try XCTUnwrap(owner.statusItem)
+        defer { NSStatusBar.system.removeStatusItem(statusItem); owner.panel.orderOut(nil) }
+        let button = try XCTUnwrap(statusItem.button)
+        XCTAssertEqual(button.toolTip, "TapAsk — 单击呼出，右键菜单")
+        XCTAssertEqual(button.accessibilityLabel(), "TapAsk")
+
+        updater.updateAvailable = true
+        updater.updateDisplayVersion = "1.2.3"
+        updater.onStateChange?()
+        XCTAssertEqual(button.toolTip, "TapAsk — 有可用更新 1.2.3；单击呼出，右键菜单")
+        XCTAssertEqual(button.accessibilityLabel(), "TapAsk，有可用更新 1.2.3")
+        XCTAssertEqual(button.image?.accessibilityDescription, "TapAsk，有可用更新 1.2.3")
+        let availableImage = try XCTUnwrap(button.image)
+        updater.onStateChange?()
+        XCTAssertTrue(button.image === availableImage, "Unchanged state must not redraw the icon")
+        XCTAssertTrue(owner.makeCurrentStatusMenu().items.contains { $0.title == "有可用更新 1.2.3" })
+
+        updater.updateReadyToInstall = true
+        updater.updateDisplayVersion = "1.2.4"
+        updater.onStateChange?()
+        XCTAssertEqual(button.toolTip, "TapAsk — 更新 1.2.4 已准备好；单击呼出，右键菜单")
+        XCTAssertEqual(button.accessibilityLabel(), "TapAsk，更新 1.2.4 已准备好")
+        XCTAssertTrue(owner.makeCurrentStatusMenu().items.contains { $0.title == "更新 1.2.4 已准备好" })
+        updater.updateReadyToInstall = false
+        updater.updateAvailable = false
+        updater.onStateChange?()
+        XCTAssertEqual(button.accessibilityLabel(), "TapAsk")
+        XCTAssertEqual(button.toolTip, "TapAsk — 单击呼出，右键菜单")
+    }
+
+    @MainActor
+    func testSparklePublishesDisplayVersionAndKeepsBuildVersionForRelaunch() throws {
+        let updater = AppUpdater()
+        let item = try XCTUnwrap(SUAppcastItem(dictionary: [
+            "enclosure": ["url": "https://example.invalid/TapAsk.zip", "sparkle:version": "99",
+                          "sparkle:shortVersionString": "1.2.3"],
+        ]))
+        var changes: [UpdateReminder?] = []
+        updater.onStateChange = { changes.append(updateReminder(for: updater)) }
+        updater.standardUserDriverWillHandleShowingUpdate(false, forUpdate: item,
+            state: try updateState(stage: .downloaded, userInitiated: false))
+        XCTAssertEqual(changes.last!, UpdateReminder(kind: .available, version: "1.2.3"))
+        XCTAssertTrue(updater.updater(updater.controller.updater, willInstallUpdateOnQuit: item,
+                                     immediateInstallationBlock: {}))
+        XCTAssertEqual(changes.last!, UpdateReminder(kind: .ready, version: "1.2.3"))
+        XCTAssertEqual(updater.preparedUpdateVersion, "99")
+        updater.standardUserDriverWillFinishUpdateSession()
+        XCTAssertEqual(changes.last!, UpdateReminder(kind: .ready, version: "1.2.3"))
+        updater.updater(updater.controller.updater, userDidMake: .skip, forUpdate: item,
+                        state: try updateState(stage: .installing, userInitiated: true))
+        XCTAssertNil(changes.last!)
     }
 
     @MainActor
@@ -178,6 +238,8 @@ private final class FakeAppUpdater: AppUpdating {
     var updateReadyToInstall = false
     var updateAvailable = false
     var preparedUpdateVersion: String?
+    var updateDisplayVersion: String?
+    var onStateChange: (() -> Void)?
     var startCount = 0
     var checkCount = 0
     var installCount = 0

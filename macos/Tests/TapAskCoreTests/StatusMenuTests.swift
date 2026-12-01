@@ -50,9 +50,44 @@ final class StatusMenuTests: XCTestCase {
         XCTAssertEqual(image.size, NSSize(width: 22, height: 18))
         XCTAssertTrue(image.isTemplate)
     }
+
+    @MainActor
+    func testUpdateBadgeChangesTheTemplateImageWithoutChangingItsSize() throws {
+        let plain = makeStatusImage()
+        let marked = makeStatusImage(reminder: UpdateReminder(kind: .ready, version: "1.2"))
+        XCTAssertEqual(marked.size, plain.size)
+        XCTAssertTrue(marked.isTemplate)
+        XCTAssertEqual(marked.accessibilityDescription, "TapAsk，更新 1.2 已准备好")
+        XCTAssertNotEqual(try XCTUnwrap(marked.tiffRepresentation), try XCTUnwrap(plain.tiffRepresentation))
+    }
+
+    @MainActor
+    func testPanelMenuKeepsProviderSelectionAndUsesExistingActions() throws {
+        let target = MenuActionTarget()
+        let providers = ProviderOrder.ordered(try SharedFixtures.catalog().providers,
+                                               savedIDs: ["doubao", "deepseek"])
+        let select = #selector(MenuActionTarget.action(_:))
+        let reload = #selector(MenuActionTarget.reload(_:))
+        let shortcut = #selector(MenuActionTarget.shortcut(_:))
+        let order = #selector(MenuActionTarget.order(_:))
+        let items = makeProviderMenuItems(providers: providers, currentProviderID: "deepseek", target: target, action: select)
+        let menu = makePanelMenu(providerItems: items, target: target, reloadAction: reload,
+                                 shortcutAction: shortcut, orderAction: order)
+        XCTAssertEqual(menu.items.map { $0.isSeparatorItem ? "separator" : $0.title },
+                       ["豆包", "DeepSeek", "ChatGPT", "Claude", "Gemini", "Grok",
+                        "separator", "重新加载", "separator", "设置快捷键…", "调整服务商顺序…"])
+        XCTAssertEqual(items.map(\.state), providers.map { $0.id == "deepseek" ? .on : .off })
+        for (index, action) in [(0, select), (7, reload), (9, shortcut), (10, order)] {
+            XCTAssertEqual(menu.items[index].action, action)
+            XCTAssertTrue(menu.items[index].target === target)
+        }
+    }
 }
 
 @MainActor
 private final class MenuActionTarget: NSObject {
     @objc func action(_ sender: Any?) {}
+    @objc func reload(_ sender: Any?) {}
+    @objc func shortcut(_ sender: Any?) {}
+    @objc func order(_ sender: Any?) {}
 }

@@ -7,6 +7,43 @@ import XCTest
 /// Requires WindowServer. No page is loaded and no JavaScript is injected.
 final class ChatPanelTests: XCTestCase {
     @MainActor
+    func testRestoreLoadingPromptUsesSpecificTextAndThenReturnsToHomeText() async throws {
+        _ = NSApplication.shared
+        let overlay = PageLoadOverlayView()
+        let stack = try XCTUnwrap(overlay.subviews.first as? NSStackView)
+        let labels = stack.views.compactMap { $0 as? NSTextField }
+        overlay.update(.loading, providerName: "DeepSeek", restoringLastPage: true)
+        XCTAssertTrue(overlay.isHidden)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(overlay.isHidden)
+        XCTAssertTrue(labels.contains { $0.stringValue == "正在恢复上次页面…" })
+        overlay.update(.loading, providerName: "DeepSeek")
+        XCTAssertTrue(overlay.isHidden)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(overlay.isHidden)
+        XCTAssertTrue(labels.contains { $0.stringValue == "正在打开 DeepSeek…" })
+        overlay.update(.loaded, providerName: "DeepSeek")
+        XCTAssertTrue(overlay.isHidden)
+    }
+
+    @MainActor
+    func testDragStripSuppliesTheCurrentNativeContextMenu() throws {
+        let strip = PanelDragView(frame: NSRect(x: 0, y: 0, width: 120, height: 24))
+        var openings = 0
+        strip.onContextMenu = {
+            openings += 1
+            let menu = NSMenu()
+            menu.addItem(withTitle: "第 \(openings) 次", action: nil, keyEquivalent: "")
+            return menu
+        }
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero,
+                                                     modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                     context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        XCTAssertEqual(strip.menu(for: event)?.item(at: 0)?.title, "第 1 次")
+        XCTAssertEqual(strip.menu(for: event)?.item(at: 0)?.title, "第 2 次")
+    }
+
+    @MainActor
     func testLoginPopupToolbarFitsWithoutIncreasingWindowHeight() throws {
         _ = NSApplication.shared
         let configuration = WKWebViewConfiguration()

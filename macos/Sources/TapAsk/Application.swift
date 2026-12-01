@@ -52,7 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var shortcutController = GlobalShortcutController(defaults: defaults) { [weak self] shortcut in
         try HotKey(shortcut: shortcut) { [weak self] in self?.togglePanel() }
     }
-    private var statusItem: NSStatusItem?
+    private(set) var statusItem: NSStatusItem?
+    private var presentedStatus: StatusPresentation?
     private var hotKeyStartedAt: UInt64?
     private var needsWebFocus = false
     #if DEBUG
@@ -125,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel = ChatPanel(defaults: defaults)
         panel.onCancel = { [weak self] in self?.hidePanel() }
         panel.onRetry = { [weak self] in self?.currentSession?.loadHome() }
+        panel.onContextMenu = { [weak self] in self?.makeCurrentPanelMenu() ?? NSMenu() }
         panel.onBecomeKey = { [weak self] in
             if self?.loginPopup == nil { self?.recordKeyLatency() }
         }
@@ -217,7 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         currentProvider = session.policy.provider
         panel.pageView = session.webView
         panel.origin = session.title
-        panel.updateLoadState(session.loadState, providerName: session.policy.provider.name)
+        panel.updateLoadState(session.loadState, providerName: session.policy.provider.name,
+                              restoringLastPage: session.restoringLastPage)
         if panel.isVisible, !NSApp.isHidden { panel.makeKeyAndOrderFront(nil) }
         panel.makeFirstResponder(session.webView)
         let released = retentionPolicy.didDisplay(session.policy.provider.id, at: retentionNow())
@@ -279,7 +282,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let policy = session.policy
         session.onLoadStateChange = { [weak self] state in
             guard let self, self.currentSession?.policy.provider.id == provider.id else { return }
-            self.panel.updateLoadState(state, providerName: provider.name)
+            self.panel.updateLoadState(state, providerName: provider.name,
+                                       restoringLastPage: self.currentSession.restoringLastPage)
+        }
+        session.onRestoreFailure = { [weak self] in
+            guard let self, self.currentSession?.policy.provider.id == provider.id else { return }
+            self.panel.showRestoreFailure()
         }
         session.onCommit = { [weak self] in
             guard let self, self.currentSession?.policy.provider.id == provider.id else { return }
@@ -426,14 +434,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                     target: self, action: #selector(selectProvider(_:)))
     }
 
-    private func installStatusItem() {
+    func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = makeStatusImage()
-        item.button?.toolTip = "TapAsk — 单击呼出，右键菜单"
         item.button?.target = self
         item.button?.action = #selector(statusItemClicked(_:))
         item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
+        updater?.onStateChange = { [weak self] in self?.updateStatusItem() }
+        updateStatusItem()
+    }
+
+    private struct StatusPresentation: Equatable {
+        let reminder: UpdateReminder?
+    }
+
+    private func updateStatusItem() {
+        guard let button = statusItem?.button else { return }
+        let presentation = StatusPresentation(reminder: updateReminder(for: updater))
+        guard presentation != presentedStatus else { return }
+        presentedStatus = presentation
+        button.image = makeStatusImage(reminder: presentation.reminder)
+        let description = presentation.reminder.map { "TapAsk，\($0.message)" } ?? "TapAsk"
+        button.setAccessibilityLabel(description)
+        let status = presentation.reminder.map { "\($0.message)；" } ?? ""
+        button.toolTip = "TapAsk — \(status)单击呼出，右键菜单"
     }
 
     @objc private func statusItemClicked(_ sender: Any?) {
@@ -468,6 +492,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                        toggleAction: #selector(togglePanelFromMenu(_:)),
                        reloadAction: #selector(reloadProviderPage(_:)),
                        shortcut: shortcutController.shortcut, settingsItems: settingsItems)
+    }
+
+    func makeCurrentPanelMenu() -> NSMenu {
+        makePanelMenu(providerItems: makeProviderMenuItems(), target: self,
+                      reloadAction: #selector(reloadProviderPage(_:)),
+                      shortcutAction: #selector(showShortcutSettings(_:)),
+                      orderAction: #selector(showProviderOrder(_:)))
     }
 
     private func rebuildProviderMenus() {

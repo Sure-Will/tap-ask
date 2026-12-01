@@ -5,7 +5,7 @@ namespace TapAsk;
 // An owned window is needed to appear above the native WebView2 child window.
 internal sealed class InfoOverlayForm(Form owner, bool centered = false, Action? retry = null) : Form
 {
-    private readonly Label message = new() { AutoEllipsis = true, ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter };
+    private readonly Label message = new() { ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter };
     private readonly Button retryButton = new() { Text = "重试", AutoSize = false, Visible = false };
     private int topOffset;
     private bool allowRetry;
@@ -50,16 +50,21 @@ internal sealed class InfoOverlayForm(Form owner, bool centered = false, Action?
     {
         if (!owner.Visible) return;
         float scale = owner.DeviceDpi / 96f;
-        int height = (int)Math.Round(38 * scale);
-        int maxWidth = Math.Max(height, owner.ClientSize.Width - (int)Math.Round(32 * scale));
+        int minHeight = (int)Math.Round(38 * scale);
+        int maxWidth = Math.Max(minHeight, owner.ClientSize.Width - (int)Math.Round(32 * scale));
+        int buttonWidth = allowRetry ? (int)Math.Round(60 * scale) : 0;
+        int horizontalPadding = (int)Math.Round(16 * scale);
         int textWidth = TextRenderer.MeasureText(message.Text, message.Font).Width;
-        int width = Math.Clamp(textWidth + (int)Math.Round((allowRetry ? 96 : 28) * scale), height, maxWidth);
+        int width = Math.Clamp(textWidth + (int)Math.Round((allowRetry ? 96 : 28) * scale), minHeight, maxWidth);
+        int labelWidth = Math.Max(1, width - buttonWidth - horizontalPadding);
+        int textHeight = TextRenderer.MeasureText(message.Text, message.Font, new Size(labelWidth, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+        int height = Math.Max(minHeight, textHeight + (int)Math.Round(12 * scale));
         int y = centered ? (owner.ClientSize.Height - height) / 2 : (int)Math.Round(topOffset * scale);
         var position = owner.PointToScreen(new Point((owner.ClientSize.Width - width) / 2, y));
         Bounds = new Rectangle(position, new Size(width, height));
-        int buttonWidth = allowRetry ? (int)Math.Round(60 * scale) : 0;
         retryButton.Bounds = new Rectangle(width - buttonWidth - (int)(5 * scale), (int)(4 * scale), buttonWidth, height - (int)(8 * scale));
-        message.Bounds = new Rectangle((int)(8 * scale), 0, width - buttonWidth - (int)(16 * scale), height);
+        message.Bounds = new Rectangle((int)(8 * scale), 0, labelWidth, height);
         using var path = new GraphicsPath();
         int diameter = Math.Min(height, (int)Math.Round(16 * scale));
         var rect = new Rectangle(0, 0, width, height);

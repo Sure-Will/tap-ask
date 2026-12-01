@@ -79,6 +79,7 @@ internal sealed class LoginPopup : Form
         externalLinkMenu = new ExternalLinkMenu(core, opener.Policy, () => Visible && !IsDisposed && opener.IsActive, OpenExternal);
         View.KeyDown += (_, e) =>
         {
+            if (WebPageShortcuts.Handle(View, e)) return;
             if (!e.Control || e.Alt || e.Shift) return;
             var keyData = e.KeyData;
             if (e.KeyCode == Keys.R)
@@ -243,10 +244,8 @@ internal sealed class LoginPopup : Form
     private void ShowBlocked(Uri? url, NavigationDecision decision)
     {
         if (url is null || string.IsNullOrEmpty(url.IdnHost) ||
-            !noticeGate.ShouldShow("blocked", url.IdnHost, Stopwatch.GetElapsedTime(0))) return;
-        noticeLabel.Text = decision == NavigationDecision.Browser
-            ? $"已拦截 {url.IdnHost}；可右键链接交给浏览器"
-            : $"已拦截 {url.IdnHost}：TapAsk 只打开 {opener.Provider.Name} 和常见登录页";
+            !noticeGate.ShouldShow(NavigationMessages.Kind(decision), url.IdnHost, Stopwatch.GetElapsedTime(0))) return;
+        noticeLabel.Text = NavigationMessages.Blocked(decision, url.IdnHost, opener.Provider.Name);
         noticeLabel.Visible = true;
         noticeTimer.Stop(); noticeTimer.Start();
         RefreshOverlays();

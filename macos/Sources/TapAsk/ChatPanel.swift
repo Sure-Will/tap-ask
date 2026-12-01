@@ -16,6 +16,9 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     private let pageLoadOverlay = PageLoadOverlayView()
     var onCancel: (() -> Void)?
     var onBecomeKey: (() -> Void)?
+    var onContextMenu: (() -> NSMenu)? {
+        didSet { dragStrip.onContextMenu = onContextMenu }
+    }
     var onRetry: (() -> Void)? {
         didSet { pageLoadOverlay.onRetry = onRetry }
     }
@@ -77,12 +80,16 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
-    func updateLoadState(_ state: PageLoadState, providerName: String) {
-        pageLoadOverlay.update(state, providerName: providerName)
+    func updateLoadState(_ state: PageLoadState, providerName: String, restoringLastPage: Bool = false) {
+        pageLoadOverlay.update(state, providerName: providerName, restoringLastPage: restoringLastPage)
     }
 
     func showNavigationNotice(_ notice: NavigationNotice) {
         navigationNotice.show(notice)
+    }
+
+    func showRestoreFailure() {
+        navigationNotice.showMessage("上次页面恢复失败，改为打开首页")
     }
 
     private func updateNoticePosition() {
@@ -163,6 +170,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
 final class PanelDragView: NSView {
     static let height: CGFloat = 24
     static let handleSize = NSSize(width: 36, height: 4)
+    var onContextMenu: (() -> NSMenu)?
 
     var handleRect: NSRect {
         NSRect(x: bounds.midX - Self.handleSize.width / 2,
@@ -199,6 +207,7 @@ final class PanelDragView: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func menu(for event: NSEvent) -> NSMenu? { onContextMenu?() }
 }
 
 @MainActor

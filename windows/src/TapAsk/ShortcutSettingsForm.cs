@@ -7,11 +7,13 @@ internal sealed class ShortcutSettingsForm : Form
     private readonly Label shortcutLabel = new() { AutoSize = false, Height = 42, Dock = DockStyle.Top, TextAlign = ContentAlignment.MiddleCenter, Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold) };
     private readonly Label instruction = new() { AutoSize = false, Height = 48, Dock = DockStyle.Top, TextAlign = ContentAlignment.MiddleCenter, Text = "按下新的快捷键，例如 Ctrl+Alt+空格" };
     private readonly Func<GlobalShortcut, bool> save;
+    private readonly GlobalShortcut initialShortcut;
     private GlobalShortcut candidate;
 
     public ShortcutSettingsForm(GlobalShortcut current, Func<GlobalShortcut, bool> save)
     {
         this.save = save;
+        initialShortcut = current;
         candidate = current;
         Text = "快捷键设置";
         ClientSize = new Size(390, 160);
@@ -46,6 +48,11 @@ internal sealed class ShortcutSettingsForm : Form
     {
         var problem = shortcut.ValidationMessage();
         if (problem is not null) { instruction.Text = problem; return; }
+        if (shortcut != initialShortcut && WebPageShortcuts.ConflictsWith(shortcut))
+        {
+            instruction.Text = "这组快捷键用于网页查找或缩放，请换一组。";
+            return;
+        }
         candidate = shortcut;
         shortcutLabel.Text = shortcut.ToString();
         instruction.Text = "按下新的快捷键，例如 Ctrl+Alt+空格";

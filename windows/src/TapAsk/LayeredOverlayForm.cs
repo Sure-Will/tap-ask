@@ -30,6 +30,8 @@ internal abstract class LayeredOverlayForm : Form
 
     protected void MovePanel(int hit)
     {
+        // The overlay does not activate on click; the owner must be active before its native move/size loop.
+        Panel.Activate();
         ReleaseCapture();
         SendMessage(Panel.Handle, 0x00A1, new IntPtr(hit), IntPtr.Zero); // WM_NCLBUTTONDOWN
     }

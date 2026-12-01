@@ -54,8 +54,8 @@ final class PageLoadOverlayView: NSView {
 
     deinit { loadingTask?.cancel() }
 
-    func update(_ state: PageLoadState, providerName: String) {
-        update(state, loadingMessage: "正在打开 \(providerName)…",
+    func update(_ state: PageLoadState, providerName: String, restoringLastPage: Bool = false) {
+        update(state, loadingMessage: restoringLastPage ? "正在恢复上次页面…" : "正在打开 \(providerName)…",
                failureMessage: "\(providerName) 打不开", canRetry: true)
     }
 

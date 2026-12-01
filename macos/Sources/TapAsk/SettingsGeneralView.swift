@@ -62,8 +62,7 @@ final class SettingsGeneralView: NSView {
         automaticUpdates.isEnabled = updater != nil
         automaticUpdates.state = updater?.automaticUpdatesEnabled == true ? .on : .off
         check.isEnabled = updater?.canCheckForUpdates == true
-        updateStatus.stringValue = updater?.updateReadyToInstall == true ? "更新已下载" :
-            updater?.updateAvailable == true ? "有可用更新" : ""
+        updateStatus.stringValue = updateReminder(for: updater)?.message ?? ""
     }
 
     func toggleMenuItems() -> [NSMenuItem] {

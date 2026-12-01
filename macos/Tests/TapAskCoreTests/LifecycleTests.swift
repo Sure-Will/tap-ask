@@ -7,6 +7,31 @@ import XCTest
 /// Requires WindowServer/WebKit. Fixtures use only in-memory HTML and isolated stores/defaults.
 final class LifecycleTests: XCTestCase {
     @MainActor
+    func testRestoreFailureNoticeOnlyAppearsForTheDisplayedSession() throws {
+        _ = NSApplication.shared
+        let catalog = try localCatalog()
+        let owner = AppDelegate(catalog: catalog, websiteDataStore: .nonPersistent())
+        owner.configurePanel()
+        defer { owner.removeAllSessions(); owner.panel.orderOut(nil) }
+        let first = owner.makeSession(for: catalog.providers[0])
+        let second = owner.makeSession(for: catalog.providers[1])
+        owner.displaySession(first)
+        first.onRestoreFailure?()
+        let firstNotice = try XCTUnwrap(first.webView.subviews.compactMap { $0 as? NavigationNoticeView }.first)
+        XCTAssertFalse(firstNotice.isHidden)
+        XCTAssertTrue(firstNotice.subviews.compactMap { $0 as? NSTextField }
+            .contains { $0.stringValue == "上次页面恢复失败，改为打开首页" })
+        XCTAssertNil(firstNotice.hitTest(.zero))
+        owner.displaySession(second)
+        let secondNotice = try XCTUnwrap(second.webView.subviews.compactMap { $0 as? NavigationNoticeView }.first)
+        XCTAssertTrue(secondNotice.isHidden)
+        first.onRestoreFailure?()
+        XCTAssertTrue(secondNotice.isHidden, "A background provider must not change the visible page")
+        second.onRestoreFailure?()
+        XCTAssertFalse(secondNotice.isHidden)
+    }
+
+    @MainActor
     func testSwitchAfterHiddenDeadlineReleasesOldPageBeforeCreatingNextPage() throws {
         _ = NSApplication.shared
         let catalog = try localCatalog()
@@ -754,6 +779,7 @@ final class LifecycleTests: XCTestCase {
     private func assertSessionDisposed(_ session: ProviderSession,
                                        file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertNil(session.onLoadStateChange, file: file, line: line)
+        XCTAssertNil(session.onRestoreFailure, file: file, line: line)
         XCTAssertNil(session.onCommit, file: file, line: line)
         XCTAssertNil(session.webDelegate.onLoadStateChange, file: file, line: line)
         XCTAssertNil(session.webDelegate.onCommit, file: file, line: line)

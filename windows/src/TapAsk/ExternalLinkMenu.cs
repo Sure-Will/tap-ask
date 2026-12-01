@@ -26,13 +26,19 @@ internal sealed class ExternalLinkMenu : IDisposable
 
     private void OnRequested(object? sender, CoreWebView2ContextMenuRequestedEventArgs args)
     {
-        pending = null;
-        if (!isActive()) return;
         var target = args.ContextMenuTarget;
-        var link = ExternalLinkContext.BrowserUrl(policy, target.HasLinkUri, target.LinkUri, target.FrameUri);
-        if (link is null || string.IsNullOrEmpty(target.PageUri)) return;
-        pending = (link, target.PageUri);
-        args.MenuItems.Add(item);
+        pending = Offer(args.MenuItems, item, policy, isActive(), target.HasLinkUri,
+            target.LinkUri, target.FrameUri, target.PageUri);
+    }
+
+    internal static (Uri Link, string Page)? Offer<T>(IList<T> menu, T item, NavigationPolicy policy,
+        bool active, bool hasLink, string? link, string? frame, string? page)
+    {
+        if (!active || string.IsNullOrEmpty(page)) return null;
+        var url = ExternalLinkContext.BrowserUrl(policy, hasLink, link, frame);
+        if (url is null) return null;
+        menu.Insert(0, item);
+        return (url, page);
     }
 
     private void OnSelected(object? sender, object args)

@@ -36,8 +36,12 @@ final class NavigationNoticeView: NSView {
         noticeState = nextNavigationNoticeState(from: noticeState, showing: notice,
                                                 at: ProcessInfo.processInfo.systemUptime)
         guard let notice = noticeState.notice else { return }
+        showMessage(notice.message)
+    }
+
+    func showMessage(_ message: String) {
         dismissalTask?.cancel()
-        label.stringValue = notice.message
+        label.stringValue = message
         isHidden = false
         dismissalTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(for: .seconds(6)) }

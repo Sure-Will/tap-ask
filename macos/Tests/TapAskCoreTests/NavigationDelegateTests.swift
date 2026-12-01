@@ -468,9 +468,13 @@ final class NavigationDelegateTests: XCTestCase, @unchecked Sendable {
         let failure = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)
         var requests: [URLRequest] = []
         var visibleFailures: [PageLoadState] = []
+        var loadingRestoredPage: [Bool] = []
+        var restoreFailureCount = 0
         session.onLoadStateChange = { state in
             if case .failed = state { visibleFailures.append(state) }
+            if state == .loading { loadingRestoredPage.append(session.restoringLastPage) }
         }
+        session.onRestoreFailure = { restoreFailureCount += 1 }
         harness.action = { action, handler in
             requests.append(action.request)
             handler(.cancel) // Drive failure callbacks locally, without any network request.
@@ -491,9 +495,41 @@ final class NavigationDelegateTests: XCTestCase, @unchecked Sendable {
         await fulfillment(of: [fallback, unexpectedRetry], timeout: 3)
         XCTAssertEqual(requests.compactMap(\.url), [URL(string: savedPage)!, provider.home])
         XCTAssertTrue(requests.allSatisfy { $0.timeoutInterval == 20 })
+        XCTAssertEqual(loadingRestoredPage, [true, false])
+        XCTAssertEqual(restoreFailureCount, 1)
         let failed = PageLoadState.failed(PageLoadFailure(domain: failure.domain, code: failure.code))
         XCTAssertEqual(visibleFailures, [failed])
         XCTAssertEqual(session.loadState, failed)
+        withExtendedLifetime(harness) {}
+    }
+
+    @MainActor
+    func testSuccessfulRestoreDoesNotReportFallback() async throws {
+        _ = NSApplication.shared
+        let catalog = try SharedFixtures.catalog()
+        let provider = try XCTUnwrap(catalog.providers.first { $0.id == "gemini" })
+        let suite = "TapAsk.RestoreSuccessTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("https://gemini.google.com/u/1/app", forKey: "LastPage.gemini")
+        let session = ProviderSession(provider: provider, identityHosts: catalog.identityHosts, defaults: defaults)
+        let harness = NavigationHarness()
+        session.webView.navigationDelegate = harness
+        let committed = expectation(description: "Restored page commits")
+        var restoreFailureCount = 0
+        session.onRestoreFailure = { restoreFailureCount += 1 }
+        harness.action = { _, handler in
+            handler(.cancel)
+            session.webDelegate.webView(session.webView, didStartProvisionalNavigation: nil)
+            XCTAssertTrue(session.restoringLastPage)
+            session.webDelegate.webView(session.webView, didCommit: nil)
+            committed.fulfill()
+        }
+        defer { stop(session.webView) }
+        session.loadInitialPage()
+        await fulfillment(of: [committed], timeout: 3)
+        XCTAssertFalse(session.restoringLastPage)
+        XCTAssertEqual(restoreFailureCount, 0)
         withExtendedLifetime(harness) {}
     }
 

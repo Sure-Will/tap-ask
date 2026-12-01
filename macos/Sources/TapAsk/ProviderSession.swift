@@ -9,10 +9,11 @@ final class ProviderSession {
     let webDelegate: WebViewDelegate
     let webView: WKWebView
     private let defaults: UserDefaults
-    private var restoringLastPage = false
+    private(set) var restoringLastPage = false
     var needsReloadOnDisplay = false
     private(set) var loadState: PageLoadState = .idle
     var onLoadStateChange: ((PageLoadState) -> Void)?
+    var onRestoreFailure: (() -> Void)?
     var onCommit: (() -> Void)?
 
     init(provider: Provider, identityHosts: [String], defaults: UserDefaults = .standard,
@@ -27,6 +28,7 @@ final class ProviderSession {
             guard let self else { return }
             if case .failed = state, self.restoringLastPage {
                 self.loadHome()
+                self.onRestoreFailure?()
                 return
             }
             if state == .loaded { self.restoringLastPage = false }
@@ -97,6 +99,7 @@ final class ProviderSession {
         saveCurrentPage()
         webView.stopLoading()
         onLoadStateChange = nil
+        onRestoreFailure = nil
         onCommit = nil
         webDelegate.onLoadStateChange = nil
         webDelegate.onNavigationNotice = nil

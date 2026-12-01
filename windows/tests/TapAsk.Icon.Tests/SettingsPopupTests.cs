@@ -76,6 +76,95 @@ public class SettingsPopupTests
     }
 
     [Fact]
+    public void ExistingReadingShortcutCanBeKeptEvenAfterAnotherDraft()
+    {
+        OnSta(() =>
+        {
+            GlobalShortcut[] existing =
+            [
+                new((uint)Keys.F, ShortcutModifiers.Control),
+                new((uint)Keys.D0, ShortcutModifiers.Control),
+                new((uint)Keys.Oemplus, ShortcutModifiers.Control),
+                new((uint)Keys.OemMinus, ShortcutModifiers.Control),
+                new((uint)Keys.Oemplus, ShortcutModifiers.Control | ShortcutModifiers.Shift)
+            ];
+            foreach (var shortcut in existing)
+            {
+                Assert.Null(shortcut.ValidationMessage());
+                GlobalShortcut? saved = null;
+                using var form = new ShortcutSettingsForm(shortcut, value => { saved = value; return true; });
+                using var popup = new SettingsPopup(form);
+                popup.AutoClose = false;
+                popup.ShowAt(Anchor());
+                Application.DoEvents();
+                form.RecordShortcut(GlobalShortcut.Default);
+                form.RecordShortcut(shortcut);
+                var buttons = Assert.Single(form.Controls.OfType<FlowLayoutPanel>()).Controls.OfType<Button>();
+                Assert.Single(buttons, button => button.Text == "保存").PerformClick();
+                Assert.Equal(shortcut, saved);
+            }
+        });
+    }
+
+    [Fact]
+    public void NewReadingShortcutsLeaveCandidateUnchangedAndExplainWhy()
+    {
+        OnSta(() =>
+        {
+            var candidate = new GlobalShortcut((uint)Keys.K, ShortcutModifiers.Control | ShortcutModifiers.Alt);
+            GlobalShortcut? saved = null;
+            using var form = new ShortcutSettingsForm(candidate, value => { saved = value; return true; });
+            using var popup = new SettingsPopup(form);
+            popup.AutoClose = false;
+            popup.ShowAt(Anchor());
+            Application.DoEvents();
+            var label = (Label)typeof(ShortcutSettingsForm).GetField("shortcutLabel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            var instruction = (Label)typeof(ShortcutSettingsForm).GetField("instruction", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+            GlobalShortcut[] attempts =
+            [
+                new((uint)Keys.F, ShortcutModifiers.Control), new((uint)Keys.D0, ShortcutModifiers.Control),
+                new((uint)Keys.Oemplus, ShortcutModifiers.Control), new((uint)Keys.OemMinus, ShortcutModifiers.Control),
+                new((uint)Keys.Oemplus, ShortcutModifiers.Control | ShortcutModifiers.Shift)
+            ];
+            foreach (var attempt in attempts)
+            {
+                form.RecordShortcut(attempt);
+                Assert.Equal(candidate.ToString(), label.Text);
+                Assert.Contains("网页查找或缩放", instruction.Text);
+            }
+            var buttons = Assert.Single(form.Controls.OfType<FlowLayoutPanel>()).Controls.OfType<Button>();
+            Assert.Single(buttons, button => button.Text == "保存").PerformClick();
+            Assert.Equal(candidate, saved);
+        });
+    }
+
+    [Fact]
+    public void CancelLeavesPreviouslySavedReadingShortcutUntouched()
+    {
+        OnSta(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"tapask-shortcut-test-{Guid.NewGuid():N}.json");
+            try
+            {
+                var initial = new GlobalShortcut((uint)Keys.F, ShortcutModifiers.Control);
+                var store = new SettingsStore(path);
+                store.SaveGlobalShortcut(initial);
+                Assert.Equal(initial, store.GetGlobalShortcut());
+                using var form = new ShortcutSettingsForm(store.GetGlobalShortcut(), value => { store.SaveGlobalShortcut(value); return true; });
+                using var popup = new SettingsPopup(form);
+                popup.AutoClose = false;
+                popup.ShowAt(Anchor());
+                Application.DoEvents();
+                form.RecordShortcut(new GlobalShortcut((uint)Keys.K, ShortcutModifiers.Control | ShortcutModifiers.Alt));
+                var buttons = Assert.Single(form.Controls.OfType<FlowLayoutPanel>()).Controls.OfType<Button>();
+                Assert.Single(buttons, button => button.Text == "取消").PerformClick();
+                Assert.Equal(initial, new SettingsStore(path).GetGlobalShortcut());
+            }
+            finally { File.Delete(path); }
+        });
+    }
+
+    [Fact]
     public void OrderPopupKeepsKeyboardAndDropReorderingAndDiscardsClosedDraft()
     {
         OnSta(() =>

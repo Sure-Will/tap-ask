@@ -5,17 +5,20 @@ using Velopack.Sources;
 
 namespace TapAsk;
 
-internal sealed class AppUpdater(SettingsStore settings)
+internal enum UpdateState { Idle, Checking, Downloading, UpToDate, Ready, Failed, Unavailable }
+
+internal sealed class AppUpdater(SettingsStore settings, UpdateManager? managerOverride = null)
 {
-    private readonly UpdateManager? manager = InstallationLayout.HasVelopackMetadata(AppContext.BaseDirectory)
+    private readonly UpdateManager? manager = managerOverride ?? (InstallationLayout.HasVelopackMetadata(AppContext.BaseDirectory)
         ? new(new GithubSource("https://github.com/Sure-Will/tap-ask", null, false), locator: new UpdateLocator(VelopackLocator.Current))
-        : null;
+        : null);
     private readonly CancellationTokenSource stopping = new();
-    private bool checking;
     public bool Enabled => settings.AutoUpdateEnabled;
     public bool IsInstalled => manager?.IsInstalled == true;
     public bool HasPendingUpdate => IsInstalled && manager?.UpdatePendingRestart is not null;
-    public string Status { get; private set; } = "";
+    public bool IsChecking => State is UpdateState.Checking or UpdateState.Downloading;
+    public UpdateState State { get; private set; }
+    public event Action? StateChanged;
 
     public void SetEnabled(bool enabled) => settings.SaveAutoUpdateEnabled(enabled);
 
@@ -27,40 +30,37 @@ internal sealed class AppUpdater(SettingsStore settings)
 
     public async Task CheckAsync(bool interactive)
     {
-        if (checking) return;
+        if (IsChecking) return;
         if (manager is null || !manager.IsInstalled)
         {
-            if (interactive) MessageBox.Show("源码运行版不支持自动更新。", "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (interactive) SetState(UpdateState.Unavailable);
             return;
         }
-        checking = true;
-        settings.SaveLastUpdateCheck(DateTimeOffset.UtcNow);
-        Status = "正在检查更新…";
+        SetState(UpdateState.Checking);
         try
         {
+            settings.SaveLastUpdateCheck(DateTimeOffset.UtcNow);
             var update = await manager.CheckForUpdatesAsync().WaitAsync(TimeSpan.FromSeconds(30), stopping.Token);
             if (update is null)
             {
-                Status = "已是最新版本";
-                if (interactive) MessageBox.Show(Status, "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                SetState(UpdateState.UpToDate);
                 return;
             }
-            Status = "正在下载更新…";
+            SetState(UpdateState.Downloading);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
             timeout.CancelAfter(TimeSpan.FromMinutes(10));
             await manager.DownloadUpdatesAsync(update, cancelToken: timeout.Token);
-            Status = "更新已下载，可从托盘菜单立即安装";
-            if (interactive) MessageBox.Show(Status, "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            SetState(UpdateState.Ready);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
         {
-            if (stopping.IsCancellationRequested) return;
-            Status = "检查或下载更新失败";
+            if (stopping.IsCancellationRequested) { SetState(UpdateState.Idle); return; }
+            SetState(UpdateState.Failed);
             NavigationLog.Write("app", "update", null, ex.GetType().Name);
-            if (interactive) MessageBox.Show(Status, "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-        finally { checking = false; }
     }
+
+    private void SetState(UpdateState state) { State = state; StateChanged?.Invoke(); }
 
     public bool PrepareExit(bool restart, bool startHidden)
     {
