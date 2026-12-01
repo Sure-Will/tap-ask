@@ -1,6 +1,7 @@
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Diagnostics;
+using System.Text.Json;
 using TapAsk.Core;
 
 namespace TapAsk;
@@ -18,6 +19,9 @@ internal sealed class ProviderSession : IDisposable
     private ulong activeNavigationId;
     private readonly PageLoadDeadline deadline = new();
     private ExternalLinkMenu? externalLinkMenu;
+    private bool composerFocusRequested;
+    private int composerFocusVersion;
+    private Task composerFocusTask = Task.CompletedTask;
 
     public Provider Provider { get; }
     public NavigationPolicy Policy { get; }
@@ -93,10 +97,12 @@ internal sealed class ProviderSession : IDisposable
                     if (!hasCommittedPage) Failure = FailureReason(e.WebErrorStatus);
                 }
                 owner.SessionChanged(this);
+                StartRequestedComposerFocus();
             };
             core.ProcessFailed += (_, e) =>
             {
                 if (e.ProcessFailedKind is not (CoreWebView2ProcessFailedKind.BrowserProcessExited or CoreWebView2ProcessFailedKind.RenderProcessExited)) return;
+                CancelComposerFocus();
                 hasCommittedPage = false;
                 deadline.Finish();
                 NeedsReload = true;
@@ -157,6 +163,52 @@ internal sealed class ProviderSession : IDisposable
         if (NeedsReload || Failure is not null) Reload();
     }
 
+    internal void RequestComposerFocus()
+    {
+        composerFocusVersion++;
+        composerFocusRequested = true;
+        StartRequestedComposerFocus();
+    }
+
+    internal void CancelComposerFocus()
+    {
+        composerFocusRequested = false;
+        composerFocusVersion++;
+    }
+
+    private void StartRequestedComposerFocus()
+    {
+        if (!composerFocusRequested || disposed || Initializing || !hasCommittedPage || navigationInProgress) return;
+        composerFocusRequested = false;
+        if (LastPage.Saved(CurrentUrl, Policy) is null || !owner.CanFocusComposer(this)) return;
+        composerFocusTask = FocusComposerAfterAsync(composerFocusTask, composerFocusVersion);
+    }
+
+    private async Task FocusComposerAfterAsync(Task previous, int version)
+    {
+        bool CanFocus() => !disposed && !navigationInProgress && !NeedsRecreate &&
+            version == composerFocusVersion && owner.CanFocusComposer(this);
+        // Serialize each view's protocol requests so rapid hide/show cannot invalidate another request's node IDs.
+        await previous;
+        if (!CanFocus()) return;
+        try
+        {
+            // A panel shown during navigation may not have had a visible WebView to focus yet.
+            View.Focus();
+            bool focused = await WebComposerFocus.FocusAsync(View.CoreWebView2, CanFocus);
+            if (CanFocus()) NavigationLog.Write(Provider.Id, "composer-focus", CurrentUrl, focused ? "focused" : "unavailable");
+        }
+        catch (OperationCanceledException)
+        {
+            if (CanFocus()) NavigationLog.Write(Provider.Id, "composer-focus", CurrentUrl, "timeout");
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or ArgumentException or
+            InvalidOperationException or JsonException or KeyNotFoundException or TimeoutException)
+        {
+            if (CanFocus()) NavigationLog.Write(Provider.Id, "composer-focus", CurrentUrl, "failed-" + ex.GetType().Name);
+        }
+    }
+
     public void SetMemoryTarget(bool visible)
     {
         if (disposed) return;
@@ -205,6 +257,7 @@ internal sealed class ProviderSession : IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        CancelComposerFocus();
         SaveCurrentPage();
         disposed = true;
         externalLinkMenu?.Dispose();
@@ -230,6 +283,7 @@ internal sealed class ProviderSession : IDisposable
         }
         else if (topLevel)
         {
+            composerFocusVersion++;
             activeNavigationId = e.NavigationId;
             navigationInProgress = true;
             if (!hasCommittedPage)

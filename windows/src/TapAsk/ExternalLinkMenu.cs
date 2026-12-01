@@ -1,4 +1,5 @@
 using Microsoft.Web.WebView2.Core;
+using System.Runtime.InteropServices;
 using TapAsk.Core;
 
 namespace TapAsk;
@@ -12,6 +13,7 @@ internal sealed class ExternalLinkMenu : IDisposable
     private readonly Action<Uri> open;
     private readonly CoreWebView2ContextMenuItem item;
     private (Uri Link, string Page)? pending;
+    private bool disposed;
 
     public ExternalLinkMenu(CoreWebView2 core, NavigationPolicy policy, Func<bool> isActive, Action<Uri> open)
     {
@@ -51,8 +53,20 @@ internal sealed class ExternalLinkMenu : IDisposable
 
     public void Dispose()
     {
-        core.ContextMenuRequested -= OnRequested;
-        item.CustomItemSelected -= OnSelected;
+        if (disposed) return;
         pending = null;
+        Unsubscribe(() => core.ContextMenuRequested -= OnRequested);
+        Unsubscribe(() => item.CustomItemSelected -= OnSelected);
+        disposed = true;
+    }
+
+    private static void Unsubscribe(Action unsubscribe)
+    {
+        try { unsubscribe(); }
+        catch (InvalidOperationException ex) when (
+            ex.InnerException is COMException { HResult: unchecked((int)0x8007139F) })
+        {
+            // WebView2 wraps ERROR_INVALID_STATE when its native controller has already closed.
+        }
     }
 }

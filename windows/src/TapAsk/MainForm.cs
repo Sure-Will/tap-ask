@@ -120,6 +120,8 @@ internal sealed class MainForm : Form
 
     private ProviderSession? ActiveSession => sessions.GetValueOrDefault(provider.Id);
     internal bool IsActiveSession(ProviderSession session) => Visible && !IsDisposed && ActiveSession == session;
+    internal bool CanFocusComposer(ProviderSession session) => IsActiveSession(session) && !Disposing && !quitting &&
+        loginPopup is not { IsDisposed: false } && GetForegroundWindow() == Handle;
     private static TimeSpan Now() => Stopwatch.GetElapsedTime(0);
 
     protected override CreateParams CreateParams
@@ -442,7 +444,7 @@ internal sealed class MainForm : Form
         try { loginPopup?.Close(); }
         finally { suppressPopupFocus = false; }
         ActiveSession?.SaveCurrentPage();
-        if (ActiveSession is { } old) old.View.Visible = false;
+        if (ActiveSession is { } old) { old.CancelComposerFocus(); old.View.Visible = false; }
         ReleaseSession(retention.Expire(Now()));
         provider = next;
         settings.SaveLastProviderId(provider.Id);
@@ -469,6 +471,7 @@ internal sealed class MainForm : Form
         sessions.Add(provider.Id, session);
         pageHost.Controls.Add(session.View);
         _ = session.InitializeAsync();
+        if (CanFocusComposer(session)) session.RequestComposerFocus();
         UpdateMaintenanceTimer();
     }
 
@@ -696,10 +699,11 @@ internal sealed class MainForm : Form
         if (ActiveSession is null) RestoreAfterBrowserExit();
         if (ActiveSession is { } active) RecoverSession(active);
         if (loginPopup is { IsDisposed: false } popup) { popup.PlaceNear(this); popup.Show(this); popup.Activate(); popup.View.Focus(); }
-        else ActiveSession?.View.Focus();
+        else if (ActiveSession is { } session) { session.View.Focus(); session.RequestComposerFocus(); }
     }
     private void HidePanel()
     {
+        ActiveSession?.CancelComposerFocus();
         ActiveSession?.SaveCurrentPage();
         SaveFrame();
         var wasForeground = GetForegroundWindow() == Handle || (loginPopup is not null && GetForegroundWindow() == loginPopup.Handle);
