@@ -22,6 +22,7 @@ internal sealed class ProviderSession : IDisposable
     private bool composerFocusRequested;
     private int composerFocusVersion;
     private Task composerFocusTask = Task.CompletedTask;
+    private Uri? deferredNavigation;
 
     public Provider Provider { get; }
     public NavigationPolicy Policy { get; }
@@ -108,7 +109,11 @@ internal sealed class ProviderSession : IDisposable
                 NeedsReload = true;
                 NeedsRecreate = e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited;
                 Loading = false;
-                owner.BeginInvoke(() => owner.SessionProcessFailed(this));
+                if (!owner.IsDisposed && !owner.Disposing && owner.IsHandleCreated)
+                {
+                    try { owner.BeginInvoke(() => owner.SessionProcessFailed(this)); }
+                    catch (InvalidOperationException) when (owner.IsDisposed || owner.Disposing || !owner.IsHandleCreated) { }
+                }
             };
             View.KeyDown += (_, e) =>
             {
@@ -129,22 +134,46 @@ internal sealed class ProviderSession : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
                                       System.Runtime.InteropServices.COMException or ObjectDisposedException)
         {
-            if (disposed) return;
-            Initializing = false;
-            Loading = false;
-            Failure = $"无法启动网页（{ex.GetType().Name}）";
-            owner.SessionChanged(this);
+            SetInitializationFailure(ex);
         }
     }
 
     public void Navigate(Uri url)
     {
-        if (!Initializing && !disposed) View.CoreWebView2.Navigate(url.AbsoluteUri);
+        if (Initializing || disposed) return;
+        if (owner.IsEndingSession) { deferredNavigation = url; return; }
+        deferredNavigation = null;
+        View.CoreWebView2.Navigate(url.AbsoluteUri);
+    }
+
+    internal void ResumeAfterCancelledShutdown()
+    {
+        if (deferredNavigation is not { } url)
+        {
+            if (IsActive && !NeedsRecreate) PrepareForDisplay();
+            return;
+        }
+        try { NeedsReload = false; Navigate(url); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+                                      System.Runtime.InteropServices.COMException or ObjectDisposedException)
+        {
+            SetInitializationFailure(ex);
+        }
+    }
+
+    private void SetInitializationFailure(Exception error)
+    {
+        if (disposed) return;
+        Initializing = false;
+        Loading = false;
+        Failure = $"无法启动网页（{error.GetType().Name}）";
+        owner.SessionChanged(this);
     }
 
     public void Reload()
     {
         if (disposed || Initializing) return;
+        if (owner.IsEndingSession) { NeedsReload = true; return; }
         if (View.CoreWebView2 is null)
         {
             Initializing = true;
@@ -240,9 +269,9 @@ internal sealed class ProviderSession : IDisposable
         owner.SessionChanged(this);
     }
 
-    public void SaveCurrentPage()
+    public void SaveCurrentPage(bool forSystemExit = false)
     {
-        if (disposed || Initializing || !hasCommittedPage || navigationInProgress) return;
+        if (disposed || Initializing || !hasCommittedPage || navigationInProgress || (owner.IsEndingSession && !forSystemExit)) return;
         var saved = LastPage.Saved(CurrentUrl, Policy);
         if (saved is not null) settings.SaveLastPage(Provider.Id, saved);
     }
@@ -258,7 +287,7 @@ internal sealed class ProviderSession : IDisposable
     {
         if (disposed) return;
         CancelComposerFocus();
-        SaveCurrentPage();
+        if (!owner.IsEndingSession) SaveCurrentPage();
         disposed = true;
         externalLinkMenu?.Dispose();
         View.Dispose();

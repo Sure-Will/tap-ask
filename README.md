@@ -110,6 +110,8 @@ cd windows
 .\scripts\verify.ps1
 ```
 
+从当前源码打包的 Windows 安装器支持图形化选择安装目录；网页数据独立保存在 `%LOCALAPPDATA%\TapAskData`，安装目录变化或卸载不会自动删除它。该行为属于源码改动，以上公开下载仍以各版本发布说明为准。
+
 构建、测试、签名和打包的完整说明见 [开发与发布](docs/development.md)。产品行为和手工验收清单见 [行为约定](docs/behavior.md)。
 
 ## 许可证

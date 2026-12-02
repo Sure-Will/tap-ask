@@ -26,6 +26,7 @@ internal sealed class LoginPopup : Form
     private ulong activeNavigationId;
     private Rectangle? placedScreen;
     private bool userAdjusted;
+    private bool retryAfterShutdown;
     private InfoOverlayForm? noticeOverlay, loadingOverlay;
     public WebView2 View { get; } = new() { Dock = DockStyle.Fill };
     public Uri InitialUrl => initialUrl;
@@ -70,6 +71,7 @@ internal sealed class LoginPopup : Form
     public async Task InitializeAsync(CoreWebView2Environment environment)
     {
         await View.EnsureCoreWebView2Async(environment);
+        if (IsDisposed || Disposing) return;
         var core = View.CoreWebView2;
         SetMemoryTarget(Visible);
         core.Settings.AreDevToolsEnabled = false;
@@ -171,10 +173,20 @@ internal sealed class LoginPopup : Form
 
     private void Retry()
     {
+        if (IsDisposed || Disposing) return;
+        if (Owner is MainForm { IsEndingSession: true }) { retryAfterShutdown = true; return; }
+        retryAfterShutdown = false;
         if (!opener.Policy.IsPanelUrl(initialUrl)) return;
         HideOverlay();
         // Initial URL is an allowed HTTPS URL; navigate performs a fresh GET.
         View.CoreWebView2.Navigate(initialUrl.AbsoluteUri);
+    }
+
+    internal bool ResumeAfterCancelledShutdown()
+    {
+        if (!retryAfterShutdown || IsDisposed || Disposing) return false;
+        Retry();
+        return true;
     }
 
     private void CheckNavigation(CoreWebView2NavigationStartingEventArgs e, bool topLevel)

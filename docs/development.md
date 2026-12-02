@@ -67,10 +67,12 @@ cd windows
 本地打包需要 Velopack 的 `vpk` 1.2.161，可将它放在 PATH 中或安装到仓库的 `private/vpk/`。以下命令只生成本地产物，不上传或发布：
 
 ```powershell
-.\scripts\pack.ps1 -Version 0.1.13
+.\scripts\pack.ps1 -Version 0.1.14
 ```
 
-产物位于 `windows/build/releases/`，包括 `TapAsk-win-Setup.exe`、便携包、Windows 更新清单和更新包。安装升级及开机自启仍需实机验收。
+产物位于 `windows/build/releases/`，包括 `TapAsk-win-Setup.exe`、便携包、Windows 更新清单和更新包。`pack.ps1` 先调用 Velopack 生成原生安装器，再将其嵌入自包含的 `TapAsk.Setup` 单文件前端，提供目录选择与旧网页数据暂存；更新包及清单保持 Velopack 原格式。安装前端使用现有 .NET/WinForms，无新增 NuGet 依赖。
+
+`dotnet build` 会编译安装前端，正式安装 EXE 必须通过 `scripts/pack.ps1` 生成。安装器支持 `--installto <目录>` 和 `--silent`；静默模式不显示界面、不启动程序。已有安装沿用原目录；安装前须退出 TapAsk。安装升级、开机自启、真实账号迁移及整机关机仍需实机验收。
 
 ## 正式发布
 

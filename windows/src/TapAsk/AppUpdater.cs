@@ -62,6 +62,8 @@ internal sealed class AppUpdater(SettingsStore settings, UpdateManager? managerO
 
     private void SetState(UpdateState state) { State = state; StateChanged?.Invoke(); }
 
+    public void Stop() => stopping.Cancel();
+
     public bool PrepareExit(bool restart, bool startHidden)
     {
         if (manager is not null && manager.IsInstalled && manager.UpdatePendingRestart is { } pending)
@@ -71,7 +73,7 @@ internal sealed class AppUpdater(SettingsStore settings, UpdateManager? managerO
                 restartArgs: restart && startHidden ? ["--background"] : null);
         }
         else if (restart) return false;
-        stopping.Cancel();
+        Stop();
         return true;
     }
 }

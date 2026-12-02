@@ -11,6 +11,7 @@ internal sealed class MainForm : Form
 {
     private const int WmHotkey = 0x0312, WsExToolWindow = 0x80;
     private const int WmNcCalcSize = 0x0083, WmNcHitTest = 0x0084;
+    private const int WmQueryEndSession = 0x0011, WmEndSession = 0x0016;
     private const string CheckUpdateKey = "check-update", InstallUpdateKey = "install-update";
     private readonly NotifyIcon tray;
     private Icon trayIcon;
@@ -43,6 +44,7 @@ internal sealed class MainForm : Form
     private ResizeBorderForm? resizeBorder;
     private InfoOverlayForm? originOverlay, noticeOverlay, loadingOverlay;
     private bool hotkeyRegistered, quitting;
+    private bool sessionEnding, browserRecoveryPending;
     private bool installUpdateOnExit, startHiddenAfterUpdate;
     private bool suppressInitialShow;
     private bool suppressPopupFocus;
@@ -98,6 +100,7 @@ internal sealed class MainForm : Form
         DpiChanged += (_, _) => UpdateOverlays();
         VisibleChanged += (_, _) =>
         {
+            if (Stopping) return;
             foreach (var session in sessions.Values) session.SetMemoryTarget(Visible);
             loginPopup?.SetMemoryTarget(Visible);
             RefreshInfoOverlays();
@@ -108,19 +111,22 @@ internal sealed class MainForm : Form
         ResizeEnd += (_, _) => SaveFrame();
         maintenanceTimer.Tick += (_, _) =>
         {
+            if (Stopping) return;
             var now = Now();
             ReleaseSession(retention.Expire(now));
             foreach (var retainedSession in sessions.Values.ToArray()) retainedSession.CheckTimeout(now);
             if (ActiveSession is { } session && (session.Initializing || session.Loading)) SessionChanged(session);
             UpdateMaintenanceTimer();
         };
-        updateTimer.Tick += async (_, _) => await updater.CheckIfDueAsync();
+        updateTimer.Tick += async (_, _) => { if (!Stopping) await updater.CheckIfDueAsync(); };
         updateTimer.Start();
     }
 
     private ProviderSession? ActiveSession => sessions.GetValueOrDefault(provider.Id);
-    internal bool IsActiveSession(ProviderSession session) => Visible && !IsDisposed && ActiveSession == session;
-    internal bool CanFocusComposer(ProviderSession session) => IsActiveSession(session) && !Disposing && !quitting &&
+    private bool Stopping => quitting || sessionEnding || IsDisposed || Disposing;
+    internal bool IsEndingSession => sessionEnding;
+    internal bool IsActiveSession(ProviderSession session) => Visible && !Stopping && ActiveSession == session;
+    internal bool CanFocusComposer(ProviderSession session) => IsActiveSession(session) &&
         loginPopup is not { IsDisposed: false } && GetForegroundWindow() == Handle;
     private static TimeSpan Now() => Stopwatch.GetElapsedTime(0);
 
@@ -138,11 +144,14 @@ internal sealed class MainForm : Form
         NavigationLog.Write(provider.Id, "hotkey-register", null, hotkeyRegistered ? "registered" : "failed");
         if (!hotkeyRegistered)
             BeginInvoke(() => MessageBox.Show(this, $"无法注册 {shortcut}。请检查其他程序是否占用了该快捷键；仍可使用托盘图标。", "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Warning));
-        if (!environmentStarted)
-        {
-            environmentStarted = true;
-            BeginInvoke(async () => { await InitializeEnvironmentAsync(); await updater.CheckIfDueAsync(); });
-        }
+        StartEnvironment();
+    }
+
+    private void StartEnvironment()
+    {
+        if (environmentStarted) return;
+        environmentStarted = true;
+        BeginInvoke(async () => { await InitializeEnvironmentAsync(); if (!Stopping) await updater.CheckIfDueAsync(); });
     }
 
     protected override void SetVisibleCore(bool value)
@@ -166,6 +175,30 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == WmQueryEndSession)
+        {
+            sessionEnding = true;
+            foreach (var session in sessions.Values) session.CancelComposerFocus();
+            base.WndProc(ref message);
+            if (message.Result == IntPtr.Zero) ResumeAfterCancelledShutdown();
+            return;
+        }
+        if (message.Msg == WmEndSession)
+        {
+            if (message.WParam != IntPtr.Zero)
+            {
+                sessionEnding = quitting = true;
+                SaveStateForSystemExit();
+                updater.Stop();
+                base.WndProc(ref message);
+            }
+            else
+            {
+                base.WndProc(ref message);
+                ResumeAfterCancelledShutdown();
+            }
+            return;
+        }
         if (message.Msg == WmNcCalcSize && message.WParam != IntPtr.Zero) { message.Result = IntPtr.Zero; return; }
         if (message.Msg == WmNcHitTest)
         {
@@ -208,6 +241,15 @@ internal sealed class MainForm : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (e.CloseReason == CloseReason.WindowsShutDown)
+        {
+            // WM_QUERYENDSESSION must return promptly. Saving and cancellation belong
+            // to WM_ENDSESSION, and a system shutdown must not launch an update installer.
+            base.OnFormClosing(e);
+            e.Cancel = false;
+            return;
+        }
+        if (sessionEnding) { e.Cancel = true; return; }
         if (!quitting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HidePanel(); }
         else
         {
@@ -241,6 +283,8 @@ internal sealed class MainForm : Form
     {
         if (disposing)
         {
+            quitting = true;
+            updater.Stop();
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             maintenanceTimer.Dispose();
             noticeTimer.Dispose();
@@ -255,6 +299,44 @@ internal sealed class MainForm : Form
             tray.Visible = false; menu.Dispose(); tray.Dispose(); trayIcon.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    private void ResumeAfterCancelledShutdown()
+    {
+        sessionEnding = false;
+        if (Stopping) return;
+        BeginInvoke(() =>
+        {
+            if (Stopping) return;
+            OnUpdateStateChanged();
+            StartEnvironment();
+            if (browserRecoveryPending || sessions.Values.Any(session => session.NeedsRecreate)) HandleBrowserProcessExited();
+            else
+            {
+                EnsureSession();
+                foreach (var session in sessions.Values) session.ResumeAfterCancelledShutdown();
+                if (loginPopup?.ResumeAfterCancelledShutdown() == true) interruptedLoginUrl = null;
+                if (Visible)
+                {
+                    if (interruptedLoginUrl is not null) RestoreAfterBrowserExit();
+                    if (ActiveSession is { } active) SessionChanged(active);
+                }
+            }
+        });
+    }
+
+    private void SaveStateForSystemExit()
+    {
+        try { ActiveSession?.SaveCurrentPage(forSystemExit: true); SaveFrame(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A disk failure must not open a modal error dialog on the shutdown desktop.
+            try { NavigationLog.Write("app", "shutdown-save", null, ex.GetType().Name); }
+            catch (Exception logError) when (logError is IOException or UnauthorizedAccessException)
+            {
+                Trace.WriteLine("TapAsk shutdown-save failed; diagnostic log unavailable.");
+            }
+        }
     }
 
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -342,7 +424,7 @@ internal sealed class MainForm : Form
 
     private void OnUpdateStateChanged()
     {
-        if (IsDisposed || Disposing) return;
+        if (Stopping) return;
         try
         {
             bool ready = updater.State == UpdateState.Ready && updater.HasPendingUpdate;
@@ -430,6 +512,7 @@ internal sealed class MainForm : Form
 
     private void SwitchProvider(Provider next)
     {
+        if (Stopping) return;
         if (provider.Id == next.Id)
         {
             if (!Visible) ShowPanel();
@@ -466,7 +549,7 @@ internal sealed class MainForm : Form
 
     private void EnsureSession()
     {
-        if (environment is null || sessions.ContainsKey(provider.Id)) return;
+        if (Stopping || environment is null || sessions.ContainsKey(provider.Id)) return;
         var session = new ProviderSession(this, provider, catalog.IdentityHosts, settings, environment);
         sessions.Add(provider.Id, session);
         pageHost.Controls.Add(session.View);
@@ -477,7 +560,7 @@ internal sealed class MainForm : Form
 
     internal void SessionChanged(ProviderSession session)
     {
-        if (IsDisposed) return;
+        if (Stopping) return;
         UpdateMaintenanceTimer();
         if (session.Provider.Id != provider.Id) return;
         if (session.NeedsRecreate)
@@ -509,6 +592,7 @@ internal sealed class MainForm : Form
 
     internal void SessionProcessFailed(ProviderSession session)
     {
+        if (Stopping) return;
         if (!sessions.TryGetValue(session.Provider.Id, out var retained) || retained != session) return;
         // The environment event coordinates recovery of all WebViews after a browser-process crash.
         if (session.NeedsRecreate) { SessionChanged(session); return; }
@@ -545,7 +629,7 @@ internal sealed class MainForm : Form
 
     internal async void HandleNewWindow(ProviderSession session, CoreWebView2NewWindowRequestedEventArgs e)
     {
-        if (!Visible || session.Provider.Id != provider.Id) { e.Handled = true; return; }
+        if (Stopping || !Visible || session.Provider.Id != provider.Id) { e.Handled = true; return; }
         var url = ProviderSession.Parse(e.Uri);
         var source = ProviderSession.Parse(e.OriginalSourceFrameInfo?.Source);
         var decision = session.Policy.Action(url, true, e.IsUserInitiated, null, false, source);
@@ -572,8 +656,10 @@ internal sealed class MainForm : Form
             popup.PlaceNear(this);
             popup.Show(this);
             await popup.InitializeAsync(environment!);
-            if (IsDisposed || popup.IsDisposed || loginPopup != popup || provider.Id != session.Provider.Id)
+            if (Stopping || popup.IsDisposed || loginPopup != popup || provider.Id != session.Provider.Id)
             {
+                if (sessionEnding && !quitting && !popup.IsDisposed && loginPopup == popup && provider.Id == session.Provider.Id)
+                    interruptedLoginUrl = url;
                 e.Handled = true;
                 return;
             }
@@ -584,6 +670,8 @@ internal sealed class MainForm : Form
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException)
         {
             e.Handled = true;
+            if (sessionEnding && !quitting && loginPopup == popup && provider.Id == session.Provider.Id)
+                interruptedLoginUrl = url;
             if (!popup.IsDisposed) popup.Close();
             NavigationLog.Write(session.Provider.Id, "popup-create", url, ex.GetType().Name);
         }
@@ -596,7 +684,7 @@ internal sealed class MainForm : Form
         popup.FormClosed += (_, _) =>
         {
             if (loginPopup == popup) loginPopup = null;
-            if (!suppressPopupFocus && Visible && !IsDisposed) { Activate(); ActiveSession?.View.Focus(); }
+            if (!suppressPopupFocus && Visible && !Stopping) { Activate(); ActiveSession?.View.Focus(); }
         };
         popup.Completed += () =>
         {
@@ -614,47 +702,68 @@ internal sealed class MainForm : Form
             popup.PlaceNear(this);
             popup.Show(this);
             await popup.InitializeAsync(environment!);
-            if (IsDisposed || popup.IsDisposed || loginPopup != popup || provider.Id != session.Provider.Id)
+            if (Stopping || popup.IsDisposed || loginPopup != popup || provider.Id != session.Provider.Id)
+            {
+                if (sessionEnding && !quitting && !popup.IsDisposed && loginPopup == popup && provider.Id == session.Provider.Id)
+                    interruptedLoginUrl = url;
                 return;
-            popup.View.CoreWebView2.Navigate(url.AbsoluteUri);
-            if (Visible) { popup.Activate(); popup.View.Focus(); }
-            else popup.Hide();
+            }
+            NavigateInterruptedLogin(popup, url);
         }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException)
         {
+            if (sessionEnding && !quitting && loginPopup == popup && provider.Id == session.Provider.Id)
+                interruptedLoginUrl = url;
             if (!popup.IsDisposed) popup.Close();
             NavigationLog.Write(session.Provider.Id, "popup-recover", url, ex.GetType().Name);
         }
+    }
+
+    private void NavigateInterruptedLogin(LoginPopup popup, Uri url)
+    {
+        popup.View.CoreWebView2.Navigate(url.AbsoluteUri);
+        if (Visible) { popup.Activate(); popup.View.Focus(); }
+        else popup.Hide();
     }
 
     private async Task InitializeEnvironmentAsync()
     {
         try
         {
-            var userData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TapAsk", "WebView2");
+            var userData = WebViewDataStorage.DirectoryPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
             environment = await CoreWebView2Environment.CreateAsync(userDataFolder: userData);
+            if (IsDisposed || Disposing) return;
             environment.BrowserProcessExited += (_, e) =>
             {
-                if (e.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed)
-                    BeginInvoke(HandleBrowserProcessExited);
+                if (e.BrowserProcessExitKind == CoreWebView2BrowserProcessExitKind.Failed && !IsDisposed && !Disposing && IsHandleCreated)
+                {
+                    try { BeginInvoke(HandleBrowserProcessExited); }
+                    catch (InvalidOperationException) when (IsDisposed || Disposing || !IsHandleCreated) { }
+                }
             };
             EnsureSession();
         }
         catch (WebView2RuntimeNotFoundException)
         {
+            if (sessionEnding && !quitting) { environment = null; environmentStarted = false; return; }
+            if (Stopping) return;
             if (MessageBox.Show(this, "需要安装 Microsoft Edge WebView2 Runtime。现在打开微软下载页面吗？", "TapAsk", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/") { UseShellExecute = true });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or COMException or InvalidOperationException)
         {
+            if (sessionEnding && !quitting) { environment = null; environmentStarted = false; return; }
+            if (Stopping) return;
             MessageBox.Show(this, $"无法启动网页：{ex.GetType().Name}", "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
     private void HandleBrowserProcessExited()
     {
-        if (IsDisposed || quitting) return;
-        interruptedLoginUrl = loginPopup?.InitialUrl;
+        if (sessionEnding) { browserRecoveryPending = true; return; }
+        if (Stopping) return;
+        browserRecoveryPending = false;
+        interruptedLoginUrl = loginPopup?.InitialUrl ?? interruptedLoginUrl;
         suppressPopupFocus = true;
         try { loginPopup?.Close(); }
         finally { suppressPopupFocus = false; }
@@ -671,13 +780,24 @@ internal sealed class MainForm : Form
         if (interruptedLoginUrl is { } url && ActiveSession is { } session)
         {
             interruptedLoginUrl = null;
-            if (session.Policy.IsPanelUrl(url)) _ = RestoreInterruptedLoginAsync(session, url);
+            if (!session.Policy.IsPanelUrl(url)) return;
+            if (loginPopup is not { IsDisposed: false } popup) _ = RestoreInterruptedLoginAsync(session, url);
+            else
+            {
+                try { NavigateInterruptedLogin(popup, url); }
+                catch (Exception ex) when (ex is InvalidOperationException or COMException or ObjectDisposedException)
+                {
+                    if (!popup.IsDisposed) popup.Close();
+                    NavigationLog.Write(session.Provider.Id, "popup-recover", url, ex.GetType().Name);
+                }
+            }
         }
     }
 
-    private void TogglePanel() { if (Visible) HidePanel(); else ShowPanel(); }
+    private void TogglePanel() { if (Stopping) return; if (Visible) HidePanel(); else ShowPanel(); }
     private void UpdateOverlays()
     {
+        if (Stopping) return;
         resizeBorder?.UpdatePosition(); dragHandle?.UpdatePosition();
         originOverlay?.UpdatePosition(); noticeOverlay?.UpdatePosition(); loadingOverlay?.UpdatePosition();
     }
@@ -690,13 +810,14 @@ internal sealed class MainForm : Form
     }
     private void ShowPanel()
     {
+        if (Stopping) return;
         var foreground = GetForegroundWindow();
         if (foreground != Handle) previousForeground = foreground;
         try { VirtualDesktop.MoveToForegroundDesktop(Handle, foreground); }
         catch (COMException) { NavigationLog.Write(provider.Id, "virtual-desktop", null, "move-failed"); }
         PlaceOnCursorScreen();
         Show(); WindowState = FormWindowState.Normal; Activate();
-        if (ActiveSession is null) RestoreAfterBrowserExit();
+        if (ActiveSession is null || interruptedLoginUrl is not null) RestoreAfterBrowserExit();
         if (ActiveSession is { } active) RecoverSession(active);
         if (loginPopup is { IsDisposed: false } popup) { popup.PlaceNear(this); popup.Show(this); popup.Activate(); popup.View.Focus(); }
         else if (ActiveSession is { } session) { session.View.Focus(); session.RequestComposerFocus(); }
@@ -711,7 +832,7 @@ internal sealed class MainForm : Form
         Hide();
         if (wasForeground && previousForeground != IntPtr.Zero && IsWindow(previousForeground)) SetForegroundWindow(previousForeground);
     }
-    private void ExitApp() { quitting = true; Close(); }
+    private void ExitApp() { if (sessionEnding) return; quitting = true; Close(); }
 
     private void PlaceOnCursorScreen()
     {

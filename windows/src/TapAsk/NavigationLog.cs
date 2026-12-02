@@ -3,8 +3,8 @@ namespace TapAsk;
 internal static class NavigationLog
 {
     private const long MaximumBytes = 1024 * 1024;
-    private static readonly string DirectoryPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TapAsk", "logs");
+    private static readonly string DirectoryPath = Path.Combine(TapAsk.Core.WebViewDataStorage.DataRoot(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), "logs");
 
     public static void Write(string provider, string phase, Uri? url, string result)
     {

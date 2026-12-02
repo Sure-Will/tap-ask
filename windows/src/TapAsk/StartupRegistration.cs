@@ -41,24 +41,35 @@ internal static class StartupRegistration
         else run.DeleteValue("TapAsk", throwOnMissingValue: false);
     }
 
-    public static void RegisterFirstInstall()
+    public static void RegisterInstalledStartup()
     {
-        var settings = new SettingsStore();
-        if (settings.AutoStartAttempted) return;
-        settings.SaveAutoStartAttempted();
         try
         {
-            var manager = new UpdateManager(new GithubSource("https://github.com/Sure-Will/tap-ask", null, false));
-            var root = VelopackLocator.Current.RootAppDir;
-            if (!manager.IsInstalled || root is null) return;
-            var launcher = Path.Combine(root, "TapAsk.exe");
-            using var run = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true)
-                ?? throw new IOException("无法打开登录启动项。");
-            run.SetValue("TapAsk", $"\"{launcher}\" --background", RegistryValueKind.String);
+            RegisterInstalledStartup(VelopackLocator.Current, new SettingsStore(), () =>
+                Registry.CurrentUser.OpenSubKey(RunKey, writable: true)
+                    ?? throw new IOException("无法打开登录启动项。"));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             NavigationLog.Write("app", "autostart", null, "registration-failed");
         }
+    }
+
+    internal static void RegisterInstalledStartup(IVelopackLocator locator, SettingsStore settings, Func<RegistryKey> openRun)
+    {
+        if (locator.IsPortable) return;
+        var manager = new UpdateManager(new GithubSource("https://github.com/Sure-Will/tap-ask", null, false), locator: locator);
+        var root = locator.RootAppDir;
+        if (!manager.IsInstalled || root is null) return;
+        bool previouslyAttempted = settings.AutoStartAttempted;
+        if (!previouslyAttempted) settings.SaveAutoStartAttempted();
+        using var run = openRun();
+        // A reinstall can move the launcher. Repair an existing registration while
+        // preserving a removed entry and Windows' separate StartupApproved state.
+        var current = run.GetValue("TapAsk") as string;
+        if (previouslyAttempted && current is null) return;
+        var desired = $"\"{Path.Combine(root, "TapAsk.exe")}\" --background";
+        if (!string.Equals(current, desired, StringComparison.Ordinal))
+            run.SetValue("TapAsk", desired, RegistryValueKind.String);
     }
 }

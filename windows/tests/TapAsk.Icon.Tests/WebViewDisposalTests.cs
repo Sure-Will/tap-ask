@@ -24,6 +24,10 @@ public class WebViewDisposalTests(ITestOutputHelper output)
     [InlineData("view-first", true)]
     [InlineData("browser-recovery", false)]
     [InlineData("browser-recovery", true)]
+    [InlineData("shutdown-recovery", false)]
+    [InlineData("shutdown-recovery", true)]
+    [InlineData("shutdown-cancel-recovery", false)]
+    [InlineData("shutdown-cancel-recovery", true)]
     [InlineData("menu-repeat", true)]
     public void NativeWebViewCleanupCompletes(string scenario, bool withPopup)
     {
@@ -81,7 +85,7 @@ public class WebViewDisposalTests(ITestOutputHelper output)
                         if (scenario == "browser-recovery") owner.Hide();
                         else Assert.Equal(new IntPtr(1), SendMessage(owner.Handle, 0x0011, IntPtr.Zero, IntPtr.Zero));
 
-                        if (scenario is "browser-first" or "browser-recovery")
+                        if (scenario is "browser-first" or "browser-recovery" or "shutdown-recovery" or "shutdown-cancel-recovery")
                         {
                             var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                             session.View.CoreWebView2.ProcessFailed += (_, e) =>
@@ -93,6 +97,34 @@ public class WebViewDisposalTests(ITestOutputHelper output)
                             browser.Kill();
                             await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
                             Assert.False(session.View.IsDisposed);
+                        }
+
+                        if (scenario is "shutdown-recovery" or "shutdown-cancel-recovery")
+                        {
+                            typeof(MainForm).GetMethod("HandleBrowserProcessExited", BindingFlags.Instance | BindingFlags.NonPublic)!
+                                .Invoke(owner, null);
+                            output.WriteLine($"During shutdown query: sessionRetained={sessions.GetValueOrDefault(provider.Id) == session}, disposed={owner.IsDisposed}");
+                            Assert.Same(session, sessions.GetValueOrDefault(provider.Id));
+                            if (scenario == "shutdown-cancel-recovery")
+                            {
+                                await browserResourcesReleased.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                                browserResourcesReleased = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                                SendMessage(owner.Handle, 0x0016, IntPtr.Zero, IntPtr.Zero);
+                                var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                                owner.BeginInvoke(() => resumed.SetResult());
+                                await resumed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                                Assert.False(owner.IsDisposed);
+                                Assert.NotSame(session, sessions.GetValueOrDefault(provider.Id));
+                                session = sessions[provider.Id];
+                                await session.View.EnsureCoreWebView2Async(environment).WaitAsync(TimeSpan.FromSeconds(15));
+                                browser.Dispose();
+                                browser = Process.GetProcessById(checked((int)session.View.CoreWebView2.BrowserProcessId));
+                                _ = browser.Handle;
+                                popup = (LoginPopup?)Field("loginPopup").GetValue(owner);
+                                if (popup is not null)
+                                    await popup.View.EnsureCoreWebView2Async(environment).WaitAsync(TimeSpan.FromSeconds(15));
+                                Assert.Equal(new IntPtr(1), SendMessage(owner.Handle, 0x0011, IntPtr.Zero, IntPtr.Zero));
+                            }
                         }
                         else if (scenario == "view-first")
                         {
@@ -180,11 +212,90 @@ public class WebViewDisposalTests(ITestOutputHelper output)
 
     private static FieldInfo Field(string name) => typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
 
+    [Fact]
+    public void ShutdownQueryDoesNotCancelTheUpdaterWhenShutdownMayBeCancelled()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "tapask-query-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var provider = new Provider("query", "Query fixture", new Uri("https://query.invalid/"), ["query.invalid"]);
+                var settings = new SettingsStore(Path.Combine(folder, "settings.json"));
+                settings.SaveGlobalShortcut(new GlobalShortcut((uint)Keys.F24,
+                    ShortcutModifiers.Control | ShortcutModifiers.Alt | ShortcutModifiers.Shift));
+                using var owner = new MainForm(settingsStore: settings, providerCatalog: new([], [provider]));
+                Field("environmentStarted").SetValue(owner, true);
+                var updater = Field("updater").GetValue(owner)!;
+                var stopping = (CancellationTokenSource)updater.GetType().GetField("stopping", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(updater)!;
+                Assert.Equal(new IntPtr(1), SendMessage(owner.Handle, 0x0011, IntPtr.Zero, IntPtr.Zero));
+                output.WriteLine($"After shutdown query: updaterStopped={stopping.IsCancellationRequested}");
+                Assert.False(stopping.IsCancellationRequested);
+                SendMessage(owner.Handle, 0x0016, IntPtr.Zero, IntPtr.Zero);
+                Assert.False(owner.IsDisposed);
+                Assert.False(stopping.IsCancellationRequested);
+                Assert.Equal(new IntPtr(1), SendMessage(owner.Handle, 0x0011, IntPtr.Zero, IntPtr.Zero));
+                SendMessage(owner.Handle, 0x0016, new IntPtr(1), IntPtr.Zero);
+                Assert.True(owner.IsDisposed);
+                Assert.True(stopping.IsCancellationRequested);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "Shutdown query check did not complete.");
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
     private static void DisposeMenuTwice(object owner)
     {
         var menu = (ExternalLinkMenu)owner.GetType().GetField("externalLinkMenu", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(owner)!;
         menu.Dispose();
         menu.Dispose();
+    }
+
+    [Fact]
+    public void ShutdownWithUnwritableSettingsStillDisposesWithoutAnExceptionDialog()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "tapask-shutdown-save-" + Guid.NewGuid().ToString("N"));
+            var errors = new List<Exception>();
+            ThreadExceptionEventHandler listener = (_, e) => errors.Add(e.Exception);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += listener;
+            try
+            {
+                var path = Path.Combine(folder, "settings.json");
+                var settings = new SettingsStore(path);
+                settings.SaveGlobalShortcut(new GlobalShortcut((uint)Keys.F24,
+                    ShortcutModifiers.Control | ShortcutModifiers.Alt | ShortcutModifiers.Shift));
+                var provider = new Provider("query", "Query fixture", new Uri("https://query.invalid/"), ["query.invalid"]);
+                using var owner = new MainForm(settingsStore: settings, providerCatalog: new([], [provider]));
+                Field("environmentStarted").SetValue(owner, true);
+                owner.Show();
+                Assert.True(owner.Visible);
+                Directory.CreateDirectory(path + ".tmp");
+                Assert.Equal(new IntPtr(1), SendMessage(owner.Handle, 0x0011, IntPtr.Zero, IntPtr.Zero));
+                SendMessage(owner.Handle, 0x0016, new IntPtr(1), IntPtr.Zero);
+                output.WriteLine($"Unwritable settings: errors={errors.Count}, disposed={owner.IsDisposed}");
+                Assert.Empty(errors);
+                Assert.True(owner.IsDisposed);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally
+            {
+                Application.ThreadException -= listener;
+                if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "Shutdown persistence check did not complete.");
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
     private static void ClearMenuForCleanup(object owner) =>

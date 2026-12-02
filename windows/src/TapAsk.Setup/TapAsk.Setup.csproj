@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>../TapAsk/Resources/TapAsk.ico</ApplicationIcon>
+    <Product>TapAsk 安装程序</Product>
+    <AssemblyTitle>TapAsk 安装程序</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TapAsk.Core/TapAsk.Core.csproj" />
+    <InternalsVisibleTo Include="TapAsk.Icon.Tests" />
+    <EmbeddedResource Include="$(SetupPayload)" LogicalName="TapAsk.Setup.Payload.exe" Condition="'$(SetupPayload)' != ''" />
+  </ItemGroup>
+  <Target Name="RequireSetupPayload" BeforeTargets="Publish">
+    <Error Condition="'$(SetupPayload)' == '' or !Exists('$(SetupPayload)')" Text="Publish the setup using windows/scripts/pack.ps1 so the Velopack payload is embedded." />
+  </Target>
+</Project>

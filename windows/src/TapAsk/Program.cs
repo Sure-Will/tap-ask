@@ -11,9 +11,9 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        bool firstRun = false;
-        if (InstallationLayout.HasVelopackMetadata(AppContext.BaseDirectory))
-            VelopackApp.Build().SetAutoApplyOnStartup(false).OnFirstRun(_ => firstRun = true).Run();
+        bool installedLayout = InstallationLayout.HasVelopackMetadata(AppContext.BaseDirectory);
+        if (installedLayout)
+            VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
         ShowExistingMessage = RegisterWindowMessage("TapAsk.ShowExisting.37B357B3");
         using var mutex = new Mutex(true, @"Local\TapAsk.SingleInstance", out bool firstInstance);
         if (!firstInstance)
@@ -23,10 +23,25 @@ internal static class Program
             return;
         }
 
-        if (firstRun) StartupRegistration.RegisterFirstInstall();
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+        try
+        {
+            WebViewDataStorage.Prepare(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show("无法准备网页数据。旧数据已保留，请确认 TapAsk 已完全退出、磁盘有可用空间且数据目录可写，再重新打开。",
+                "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(ex.Message, "TapAsk", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        if (installedLayout) StartupRegistration.RegisterInstalledStartup();
         Application.Run(new MainForm(args.Contains("--background", StringComparer.Ordinal)));
     }
 
