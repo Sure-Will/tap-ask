@@ -6,10 +6,10 @@
   <p>ChatGPT · Claude · Gemini · DeepSeek · Grok · 豆包</p>
   <p>
     <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-0.1.12-macOS.dmg"><strong>下载 macOS</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.13/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.13/TapAsk-win-Portable.zip">Windows 便携版</a>
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Portable.zip">Windows 便携版</a>
   </p>
-  <p>当前下载：Windows 0.1.13 · macOS 0.1.12 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
+  <p>当前下载：Windows 0.1.14 · macOS 0.1.12 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
 </div>
 
 ## TapAsk 能做什么
@@ -27,7 +27,7 @@ TapAsk 把六家 AI 网站放在同一个小窗口里。你可以在写代码、
 | 平台 | 下载 | 系统要求 |
 | --- | --- | --- |
 | macOS | [通用安装包](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-0.1.12-macOS.dmg) | macOS 14 或更高版本，支持 Apple 芯片和 Intel |
-| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.13/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.13/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
+| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
 
 ### macOS
 
@@ -110,7 +110,7 @@ cd windows
 .\scripts\verify.ps1
 ```
 
-从当前源码打包的 Windows 安装器支持图形化选择安装目录；网页数据独立保存在 `%LOCALAPPDATA%\TapAskData`，安装目录变化或卸载不会自动删除它。该行为属于源码改动，以上公开下载仍以各版本发布说明为准。
+Windows 0.1.14 的安装器支持图形化选择安装目录；网页数据独立保存在 `%LOCALAPPDATA%\TapAskData`，安装目录变化或卸载不会自动删除它。旧版如需更换安装位置，请先在原目录完成更新，再卸载重装。
 
 构建、测试、签名和打包的完整说明见 [开发与发布](docs/development.md)。产品行为和手工验收清单见 [行为约定](docs/behavior.md)。
 
