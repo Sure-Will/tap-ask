@@ -6,10 +6,10 @@
   <p>ChatGPT · Claude · Gemini · DeepSeek · Grok · 豆包</p>
   <p>
     <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-0.1.12-macOS.dmg"><strong>下载 macOS</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Portable.zip">Windows 便携版</a>
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
+    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Portable.zip">Windows 便携版</a>
   </p>
-  <p>当前下载：Windows 0.1.14 · macOS 0.1.12 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
+  <p>当前下载：Windows 0.1.15 · macOS 0.1.12 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
 </div>
 
 ## TapAsk 能做什么
@@ -27,7 +27,7 @@ TapAsk 把六家 AI 网站放在同一个小窗口里。你可以在写代码、
 | 平台 | 下载 | 系统要求 |
 | --- | --- | --- |
 | macOS | [通用安装包](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.12/TapAsk-0.1.12-macOS.dmg) | macOS 14 或更高版本，支持 Apple 芯片和 Intel |
-| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.14/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
+| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
 
 ### macOS
 
@@ -51,6 +51,8 @@ xattr -dr com.apple.quarantine /Applications/TapAsk.app
 运行安装版，或者将便携版解压到固定位置，双击其中的 `TapAsk.exe`。两种版本都需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 运行后，在任务栏右侧的系统托盘找到 TapAsk 图标。单击显示或收起浮窗，右键打开菜单；图标不在外面时，可以查看托盘的隐藏图标。
+
+便携版移动目录后，在新目录运行，再从托盘启用“登录时启动 TapAsk”以更新自启路径；若提示 Windows 已禁用，到“设置 → 应用 → 启动”中开启 TapAsk。
 
 安装包尚未进行 Windows 代码签名，系统可能提示发布者未知。Windows 版的真实账号登录、跨屏和安装升级等场景仍需进一步实机验收。
 
@@ -110,7 +112,7 @@ cd windows
 .\scripts\verify.ps1
 ```
 
-Windows 0.1.14 的安装器支持图形化选择安装目录；网页数据独立保存在 `%LOCALAPPDATA%\TapAskData`，安装目录变化或卸载不会自动删除它。旧版如需更换安装位置，请先在原目录完成更新，再卸载重装。
+Windows 0.1.14 起，安装器支持图形化选择安装目录；网页数据独立保存在 `%LOCALAPPDATA%\TapAskData`，安装目录变化或卸载不会自动删除它。旧版如需更换安装位置，请先在原目录完成更新，再卸载重装。
 
 构建、测试、签名和打包的完整说明见 [开发与发布](docs/development.md)。产品行为和手工验收清单见 [行为约定](docs/behavior.md)。
 
