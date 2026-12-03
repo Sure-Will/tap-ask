@@ -448,11 +448,32 @@ internal sealed class MainForm : Form
 
     private void SetStartupEnabled(bool enabled)
     {
-        try { StartupRegistration.SetEnabled(enabled); settings.SaveAutoStartAttempted(); }
+        try
+        {
+            bool effective = StartupRegistration.SetEnabled(enabled);
+            var (message, saveFailed) = SaveStartupPreference(settings, enabled, effective);
+            if (message is not null)
+                MessageBox.Show(message, saveFailed ? "无法保存自启偏好" : "需要在 Windows 中开启",
+                    MessageBoxButtons.OK, saveFailed ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or InvalidOperationException)
         {
             MessageBox.Show(ex.Message, "无法更改登录时启动", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    internal static (string? Message, bool SaveFailed) SaveStartupPreference(SettingsStore settings, bool enabled, bool effective)
+    {
+        string? message = enabled && !effective
+            ? "启动路径已更新，但 Windows 已关闭 TapAsk 的登录启动。\n请在 Windows“设置 > 应用 > 启动”中开启 TapAsk。"
+            : null;
+        try { settings.SaveAutoStartAttempted(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            string applied = message ?? (enabled ? "登录时启动已开启。" : "登录时启动已关闭。");
+            return ($"{applied}\n自启偏好未能保存：{ex.Message}", true);
+        }
+        return (message, false);
     }
 
     private void ShowShortcutSettings(Point? anchor = null) => ShowSettingsPopup(() =>

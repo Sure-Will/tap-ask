@@ -67,7 +67,7 @@ cd windows
 本地打包需要 Velopack 的 `vpk` 1.2.161，可将它放在 PATH 中或安装到仓库的 `private/vpk/`。以下命令只生成本地产物，不上传或发布：
 
 ```powershell
-.\scripts\pack.ps1 -Version 0.1.14
+.\scripts\pack.ps1 -Version 0.1.15
 ```
 
 产物位于 `windows/build/releases/`，包括 `TapAsk-win-Setup.exe`、便携包、Windows 更新清单和更新包。`pack.ps1` 先调用 Velopack 生成原生安装器，再将其嵌入自包含的 `TapAsk.Setup` 单文件前端，提供目录选择与旧网页数据暂存；更新包及清单保持 Velopack 原格式。安装前端使用现有 .NET/WinForms，无新增 NuGet 依赖。

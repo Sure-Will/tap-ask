@@ -14,32 +14,55 @@ internal static class StartupRegistration
     public static bool IsEnabled()
     {
         using var run = Registry.CurrentUser.OpenSubKey(RunKey);
-        return run?.GetValue("TapAsk") is string && !IsDisabledByWindows();
+        using var approved = Registry.CurrentUser.OpenSubKey(ApprovalKey);
+        return IsEnabled(CurrentExecutable(), run, approved);
     }
 
-    private static bool IsDisabledByWindows()
+    internal static bool IsEnabled(string? executable, RegistryKey? run, RegistryKey? approved)
+    {
+        var command = CommandFor(executable);
+        return command is not null &&
+            string.Equals(run?.GetValue("TapAsk") as string, command, StringComparison.OrdinalIgnoreCase) &&
+            !IsDisabledByWindows(approved);
+    }
+
+    private static bool IsDisabledByWindows(RegistryKey? approved) =>
+        // Windows 11 also writes 1 when its startup toggle is off.
+        approved?.GetValue("TapAsk") is byte[] state && state.Length > 0 && state[0] is 1 or 3 or 7;
+
+    public static bool SetEnabled(bool enabled)
     {
         using var approved = Registry.CurrentUser.OpenSubKey(ApprovalKey);
-        return approved?.GetValue("TapAsk") is byte[] state && state.Length > 0 && state[0] is 3 or 7;
-    }
-
-    public static void SetEnabled(bool enabled)
-    {
-        if (enabled && IsDisabledByWindows())
-            throw new InvalidOperationException("请先在 Windows 启动应用设置中允许 TapAsk。");
         using var run = Registry.CurrentUser.OpenSubKey(RunKey, writable: true)
             ?? throw new IOException("无法打开登录启动项。");
-        if (enabled)
-        {
-            var root = InstallationLayout.HasVelopackMetadata(AppContext.BaseDirectory)
-                ? VelopackLocator.Current.RootAppDir : null;
-            var executable = root is null ? Environment.ProcessPath : Path.Combine(root, "TapAsk.exe");
-            if (executable is null || !string.Equals(Path.GetFileName(executable), "TapAsk.exe", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("请从 TapAsk.exe 启动后再设置登录时启动。");
-            run.SetValue("TapAsk", $"\"{executable}\" --background", RegistryValueKind.String);
-        }
-        else run.DeleteValue("TapAsk", throwOnMissingValue: false);
+        return SetEnabled(enabled, enabled ? CurrentExecutable() : null, run, approved);
     }
+
+    // Return the effective state: updating the path must not override Windows' approval.
+    internal static bool SetEnabled(bool enabled, string? executable, RegistryKey run, RegistryKey? approved)
+    {
+        if (!enabled)
+        {
+            run.DeleteValue("TapAsk", throwOnMissingValue: false);
+            return false;
+        }
+        var command = CommandFor(executable)
+            ?? throw new InvalidOperationException("找不到 TapAsk.exe 启动程序，请确认程序文件完整并从 TapAsk.exe 启动后重试。");
+        run.SetValue("TapAsk", command, RegistryValueKind.String);
+        return !IsDisabledByWindows(approved);
+    }
+
+    private static string? CurrentExecutable()
+    {
+        var root = InstallationLayout.HasVelopackMetadata(AppContext.BaseDirectory)
+            ? VelopackLocator.Current.RootAppDir : null;
+        return root is null ? Environment.ProcessPath : Path.Combine(root, "TapAsk.exe");
+    }
+
+    private static string? CommandFor(string? executable) =>
+        executable is not null &&
+        string.Equals(Path.GetFileName(executable), "TapAsk.exe", StringComparison.OrdinalIgnoreCase) &&
+        File.Exists(executable) ? $"\"{executable}\" --background" : null;
 
     public static void RegisterInstalledStartup()
     {
@@ -68,7 +91,8 @@ internal static class StartupRegistration
         // preserving a removed entry and Windows' separate StartupApproved state.
         var current = run.GetValue("TapAsk") as string;
         if (previouslyAttempted && current is null) return;
-        var desired = $"\"{Path.Combine(root, "TapAsk.exe")}\" --background";
+        var desired = CommandFor(Path.Combine(root, "TapAsk.exe"))
+            ?? throw new IOException("找不到 TapAsk.exe 启动程序。");
         if (!string.Equals(current, desired, StringComparison.Ordinal))
             run.SetValue("TapAsk", desired, RegistryValueKind.String);
     }
