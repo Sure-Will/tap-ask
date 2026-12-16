@@ -12,6 +12,7 @@ final class WebViewDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onLoadStateChange: ((PageLoadState) -> Void)?
     var onNavigationNotice: ((NavigationNotice) -> Void)?
     var onCommit: ((URL?) -> Void)?
+    var onFinish: (() -> Void)?
     var onProcessTermination: ((WebContentTerminationAction) -> Void)?
     var onPopupProcessTermination: (() -> Void)?
     var onCreatePopup: ((WKWebViewConfiguration, URL?) -> WKWebView?)?
@@ -105,6 +106,12 @@ final class WebViewDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
         updateLoadState(.start)
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let completion = onFinish
+        onFinish = nil
+        completion?()
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         updateLoadState(.commit)
         // The visible document keeps its origin until the next document actually commits.
@@ -128,6 +135,7 @@ final class WebViewDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func handleLoadFailure(_ error: NSError, in webView: WKWebView) {
+        onFinish = nil
         let url = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
             ?? (error.userInfo[NSURLErrorFailingURLStringErrorKey] as? String).flatMap { URL(string: $0) }
             ?? webView.url
@@ -190,6 +198,7 @@ final class WebViewDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onFinish = nil
         let action = webContentTerminationAction(isMainWindow: !isPopup,
             isDisplayed: webView.window?.isVisible == true && !NSApp.isHidden)
         updateLoadState(.processTerminated)

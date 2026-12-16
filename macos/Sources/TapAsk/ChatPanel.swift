@@ -1,5 +1,6 @@
 import AppKit
 import TapAskCore
+import WebKit
 
 @MainActor
 final class ChatPanel: NSPanel, NSWindowDelegate {
@@ -16,6 +17,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     private let pageLoadOverlay = PageLoadOverlayView()
     var onCancel: (() -> Void)?
     var onBecomeKey: (() -> Void)?
+    var onFocusInterrupted: (() -> Void)?
     var onContextMenu: (() -> NSMenu)? {
         didSet { dragStrip.onContextMenu = onContextMenu }
     }
@@ -79,6 +81,19 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        onFocusInterrupted?()
+        return (pageView as? WKWebView)?.handlePageShortcut(event) == true || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown: onFocusInterrupted?()
+        default: break
+        }
+        super.sendEvent(event)
+    }
 
     func updateLoadState(_ state: PageLoadState, providerName: String, restoringLastPage: Bool = false) {
         pageLoadOverlay.update(state, providerName: providerName, restoringLastPage: restoringLastPage)
@@ -160,6 +175,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     func windowDidMove(_ notification: Notification) { saveFrame() }
     func windowDidResize(_ notification: Notification) { saveFrame() }
     func windowDidBecomeKey(_ notification: Notification) { onBecomeKey?() }
+    func windowDidResignKey(_ notification: Notification) { onFocusInterrupted?() }
 
     /// An Esc the page leaves unhandled is ignored; use ⌥Space or the status menu to hide.
     override func cancelOperation(_ sender: Any?) {}

@@ -41,50 +41,63 @@ final class ProviderOrderWindowTests: XCTestCase {
         defer { window.close() }
         let table = try table(in: window)
         var savedOrders: [[String]] = []
-        controller.onOrderChange = { [weak controller] ids in
+        controller.onOrderChange = { ids in
             guard let ids else { return XCTFail("Moving must save an explicit order") }
             savedOrders.append(ids)
-            controller?.update(providers: ProviderOrder.ordered(providers, savedIDs: ids))
         }
         table.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false)
         let down = try keyEvent(kVK_DownArrow, characters: "\u{F701}", flags: .option)
         let up = try keyEvent(kVK_UpArrow, characters: "\u{F700}", flags: .option)
         table.keyDown(with: down)
-        XCTAssertEqual(savedOrders.last, ["chatgpt", "claude", "gemini", "deepseek", "doubao", "grok"])
+        XCTAssertTrue(savedOrders.isEmpty)
         XCTAssertEqual(table.selectedRow, 5)
         let cell = try XCTUnwrap(table.delegate?.tableView?(table, viewFor: table.tableColumns[0], row: 5)
             as? NSTableCellView)
         XCTAssertEqual(cell.textField?.stringValue, "Grok")
         XCTAssertTrue(cell.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "⌘6" })
         table.keyDown(with: down)
-        XCTAssertEqual(savedOrders.count, 1, "Moving past the last row must not write preferences")
+        XCTAssertEqual(table.selectedRow, 5)
         table.keyDown(with: up)
-        XCTAssertEqual(savedOrders.last, providers.map(\.id))
         XCTAssertEqual(table.selectedRow, 4)
         table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         table.keyDown(with: up)
-        XCTAssertEqual(savedOrders.count, 2, "Moving above the first row must not write preferences")
+        XCTAssertEqual(table.selectedRow, 0)
+        table.keyDown(with: down)
+        XCTAssertTrue(savedOrders.isEmpty)
+        try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NSButton }
+            .first { $0.title == "保存" }).performClick(nil)
+        XCTAssertEqual(savedOrders, [["claude", "chatgpt", "gemini", "deepseek", "grok", "doubao"]])
     }
 
     @MainActor
     func testRestoreDefaultRequestsRemovalOfSavedOrderAndKeepsSelectionByID() throws {
         _ = NSApplication.shared
         let providers = try SharedFixtures.catalog().providers
-        let controller = ProviderOrderWindowController(providers: ProviderOrder.ordered(providers, savedIDs: ["doubao"]))
+        let controller = ProviderOrderWindowController(providers: providers)
+        controller.update(providers: ProviderOrder.ordered(providers, savedIDs: ["doubao"]))
         let window = try XCTUnwrap(controller.window)
         defer { window.close() }
         let table = try table(in: window)
         var resetCount = 0
-        controller.onOrderChange = { [weak controller] ids in
+        controller.onOrderChange = { ids in
             XCTAssertNil(ids, "Restore default must remove the preference instead of saving today's catalog")
             resetCount += 1
-            controller?.update(providers: ProviderOrder.ordered(providers, savedIDs: ids))
         }
         let button = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NSButton }
             .first { $0.title == "恢复默认" })
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         button.performClick(nil)
-        XCTAssertEqual(resetCount, 1)
+        XCTAssertEqual(resetCount, 0)
         XCTAssertEqual(table.selectedRow, 5, "豆包 should stay selected after resetting the order")
+        try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NSButton }
+            .first { $0.title == "取消" }).performClick(nil)
+        controller.present()
+        XCTAssertEqual(table.selectedRow, 0)
+        XCTAssertEqual(resetCount, 0)
+        button.performClick(nil)
+        try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NSButton }
+            .first { $0.title == "保存" }).performClick(nil)
+        XCTAssertEqual(resetCount, 1)
     }
 
     @MainActor

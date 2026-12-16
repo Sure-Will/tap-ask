@@ -15,6 +15,7 @@ final class SettingsPopoverController: NSObject, NSPopoverDelegate {
     private var keyMonitor: PopoverKeyMonitor?
 
     var isShown: Bool { popover.isShown }
+    var isShowingShortcut: Bool { isShown && section == .shortcut }
 
     init(shortcutController: ShortcutSettingsWindowController, orderController: ProviderOrderWindowController) {
         self.shortcutController = shortcutController
@@ -30,6 +31,7 @@ final class SettingsPopoverController: NSObject, NSPopoverDelegate {
         popover.animates = false
         popover.delegate = self
         shortcutController.onRequestClose = { [weak self] in self?.popover.performClose(nil) }
+        orderController.onRequestClose = { [weak self] in self?.popover.performClose(nil) }
     }
 
     func show(_ requested: Section, relativeTo anchor: NSView, shortcut: GlobalShortcut) {
@@ -40,6 +42,7 @@ final class SettingsPopoverController: NSObject, NSPopoverDelegate {
         section = requested
         let content = requested == .shortcut ? shortcutView : orderView
         if requested == .shortcut { shortcutController.prepare(shortcut: shortcut) }
+        else { orderController.prepare() }
         let controller = NSViewController()
         controller.view = content
         popover.contentViewController = controller

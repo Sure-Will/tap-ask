@@ -25,6 +25,7 @@ final class LoginPopup: NSObject {
         webView = webDelegate.makeWebView(configuration: configuration)
         panel = LoginPanel()
         super.init()
+        panel.page = webView
         panel.title = NavigationPolicy.origin(initialURL)
         installContent()
         updateHostLabel(initialURL)
@@ -133,7 +134,10 @@ final class LoginPopup: NSObject {
         panel.makeFirstResponder(webView)
     }
 
-    func hide() { panel.orderOut(nil) }
+    func hide() {
+        webView.pageFindBar?.close()
+        panel.orderOut(nil)
+    }
 
     /// Never reload the last request: it may be a POST or a one-time OAuth callback.
     func reload() {
@@ -178,6 +182,7 @@ final class LoginPopup: NSObject {
 
 @MainActor
 final class LoginPanel: NSPanel, NSWindowDelegate {
+    weak var page: WKWebView?
     static let initialSize = NSSize(width: 480, height: 640)
     var onCancel: (() -> Void)?
     var onBecomeKey: (() -> Void)?
@@ -203,6 +208,10 @@ final class LoginPanel: NSPanel, NSWindowDelegate {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        page?.handlePageShortcut(event) == true || super.performKeyEquivalent(with: event)
+    }
 
     func windowDidBecomeKey(_ notification: Notification) { onBecomeKey?() }
     // Unlike didMove/didResize, these mark interactive changes rather than our

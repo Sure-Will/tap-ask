@@ -205,8 +205,13 @@ final class ShortcutSettingsWindowController: NSWindowController, NSWindowDelega
             return true
         }
         guard let shortcut = GlobalShortcut(keyCode: event.keyCode, modifiers: modifiers) else { return true }
-        if let message = GlobalShortcut.menuConflictMessage(
-            keyEquivalent: event.charactersIgnoringModifiers ?? shortcut.keyEquivalent, modifiers: modifiers) {
+        let key = event.charactersIgnoringModifiers ?? shortcut.keyEquivalent
+        // Only reject new recordings. A previously saved global shortcut still takes precedence.
+        if WebPageCommand(key: key, modifiers: modifiers) != nil {
+            errorLabel.stringValue = "这组快捷键已用于网页查找或缩放，请换一组。"
+            return true
+        }
+        if let message = GlobalShortcut.menuConflictMessage(keyEquivalent: key, modifiers: modifiers) {
             errorLabel.stringValue = message
             return true
         }

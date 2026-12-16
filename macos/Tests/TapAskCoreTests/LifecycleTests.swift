@@ -32,11 +32,14 @@ final class LifecycleTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchAfterHiddenDeadlineReleasesOldPageBeforeCreatingNextPage() throws {
+    func testSwitchAfterLongHideStartsFiveMinutesAtTheSwitch() throws {
         _ = NSApplication.shared
         let catalog = try localCatalog()
         var now = ContinuousClock.now
-        let owner = AppDelegate(catalog: catalog, websiteDataStore: .nonPersistent(), retentionNow: { now })
+        let suite = "TapAsk.LifecycleTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = AppDelegate(catalog: catalog, defaults: defaults, websiteDataStore: .nonPersistent(), retentionNow: { now })
         owner.configurePanel()
         defer { owner.removeAllSessions(); owner.panel.orderOut(nil) }
         let old = owner.makeSession(for: catalog.providers[0])
@@ -44,36 +47,50 @@ final class LifecycleTests: XCTestCase {
         owner.panel.onCancel?()
         now = now.advanced(by: .seconds(1_800))
         owner.switchProvider(to: catalog.providers[1])
+        now = now.advanced(by: .seconds(299))
+        owner.releaseExpiredBackgroundPages()
+        XCTAssertTrue(owner.sessions[catalog.providers[0].id] === old)
+        now = now.advanced(by: .seconds(1))
+        owner.releaseExpiredBackgroundPages()
         XCTAssertEqual(owner.sessions.count, 1)
         XCTAssertNil(owner.sessions[catalog.providers[0].id])
         XCTAssertEqual(owner.currentSession.policy.provider.id, catalog.providers[1].id)
         assertSessionDisposed(old)
     }
+
     @MainActor
-    func testIdleCurrentPageIsRecreatedWhenPanelReopens() throws {
+    func testLongHiddenPanelReusesLoadedWebViewWithoutNavigating() async throws {
         _ = NSApplication.shared
+        let suite = "TapAsk.LifecycleTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let catalog = try localCatalog()
         var now = ContinuousClock.now
-        let owner = AppDelegate(catalog: catalog, websiteDataStore: .nonPersistent(), retentionNow: { now })
+        let owner = AppDelegate(catalog: catalog, defaults: defaults, websiteDataStore: .nonPersistent(), retentionNow: { now })
         owner.configurePanel()
         defer { owner.removeAllSessions(); owner.panel.orderOut(nil) }
         let session = owner.makeSession(for: catalog.providers[0])
         owner.displaySession(session)
+        loadLocalPage(session.webView, provider: catalog.providers[0])
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (session.webView.isLoading || session.loadState != .loaded), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(session.loadState, .loaded)
+        let observer = LifecycleNavigationObserver()
+        let reload = expectation(description: "A healthy page should not navigate on reveal")
+        reload.isInverted = true
+        observer.onRequest = { _ in reload.fulfill() }
+        session.webView.navigationDelegate = observer
         owner.panel.onCancel?()
-        now = now.advanced(by: .seconds(1_799))
-        owner.releaseIdleCurrentPageIfNeeded()
-        XCTAssertTrue(owner.currentSession === session)
-        now = now.advanced(by: .seconds(1))
-        owner.releaseExpiredBackgroundPages()
-        owner.releaseIdleCurrentPageIfNeeded()
-        XCTAssertNil(owner.currentSession)
-        XCTAssertTrue(owner.sessions.isEmpty)
-        XCTAssertNil(owner.panel.pageView)
+        now = now.advanced(by: .seconds(86_400))
         _ = owner.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false)
-        XCTAssertNotNil(owner.currentSession)
-        XCTAssertFalse(owner.currentSession === session)
-        XCTAssertEqual(owner.currentSession.policy.provider.id, catalog.providers[0].id)
+        XCTAssertTrue(owner.currentSession === session)
+        XCTAssertTrue(owner.panel.pageView === session.webView)
+        await fulfillment(of: [reload], timeout: 0.2)
+        withExtendedLifetime(observer) {}
     }
+
     @MainActor
     func testCompletionButtonReleasesLoginPopupAndItsWebView() throws {
         try assertPopupReleased { _, popup in popup.completionButton.performClick(nil) }
@@ -445,6 +462,27 @@ final class LifecycleTests: XCTestCase {
         XCTAssertTrue(owner.sessions.isEmpty)
         XCTAssertNil(owner.currentSession)
         XCTAssertNil(owner.panel.pageView)
+    }
+
+    @MainActor
+    func testHideAndSwitchSaveTheLastConversationBeforeWebKitCanExit() async throws {
+        _ = NSApplication.shared
+        let suite = "TapAsk.LifecycleTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let catalog = try localCatalog(firstHome: "https://one.invalid/")
+        let owner = AppDelegate(catalog: catalog, defaults: defaults, websiteDataStore: .nonPersistent())
+        owner.configurePanel()
+        defer { owner.removeAllSessions(); owner.panel.orderOut(nil) }
+        let session = owner.makeSession(for: catalog.providers[0])
+        owner.displaySession(session)
+        try await loadLocalSPA(session, baseURL: catalog.providers[0].home, path: "/conversation/a?x=1#draft")
+        owner.panel.onCancel?()
+        XCTAssertEqual(defaults.string(forKey: "LastPage.local-one"), "https://one.invalid/conversation/a")
+        try await loadLocalSPA(session, baseURL: catalog.providers[0].home, path: "/conversation/b?x=2")
+        owner.switchProvider(to: catalog.providers[1])
+        XCTAssertEqual(defaults.string(forKey: "LastPage.local-one"), "https://one.invalid/conversation/b")
+        XCTAssertTrue(owner.sessions["local-one"] === session)
     }
 
     @MainActor

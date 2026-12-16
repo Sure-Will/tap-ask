@@ -6,10 +6,15 @@ import TapAskCore
 final class ProviderOrderWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     private static let dragType = NSPasteboard.PasteboardType("io.github.sure-will.tap-ask.provider-order")
     private let tableView = ProviderOrderTableView()
+    private let defaultProviders: [Provider]
+    private var savedProviders: [Provider]
     private var providers: [Provider]
     var onOrderChange: (([String]?) -> Void)?
+    var onRequestClose: (() -> Void)?
 
     init(providers: [Provider]) {
+        defaultProviders = providers
+        savedProviders = providers
         self.providers = providers
         let tableHeight = CGFloat(providers.count) * 36 + 2
         let window = ProviderOrderWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: tableHeight + 68),
@@ -50,16 +55,25 @@ final class ProviderOrderWindowController: NSWindowController, NSTableViewDataSo
         content.addSubview(scrollView)
 
         let reset = NSButton(title: "恢复默认", target: self, action: #selector(restoreDefault(_:)))
-        reset.bezelStyle = .rounded
-        reset.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(reset)
+        let cancel = NSButton(title: "取消", target: self, action: #selector(closeEditor))
+        let save = NSButton(title: "保存", target: self, action: #selector(saveOrder))
+        save.keyEquivalent = "\r"
+        for button in [reset, cancel, save] {
+            button.bezelStyle = .rounded
+            button.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(button)
+        }
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
             scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
             scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             scrollView.heightAnchor.constraint(equalToConstant: tableHeight),
             reset.topAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: 12),
-            reset.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            reset.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            cancel.centerYAnchor.constraint(equalTo: reset.centerYAnchor),
+            cancel.trailingAnchor.constraint(equalTo: save.leadingAnchor, constant: -8),
+            save.centerYAnchor.constraint(equalTo: reset.centerYAnchor),
+            save.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
             reset.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
         ])
         tableView.reloadData()
@@ -69,6 +83,7 @@ final class ProviderOrderWindowController: NSWindowController, NSTableViewDataSo
     required init?(coder: NSCoder) { nil }
 
     func present() {
+        prepare()
         if NSApp.isHidden { NSApp.unhide(nil) }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
@@ -78,6 +93,13 @@ final class ProviderOrderWindowController: NSWindowController, NSTableViewDataSo
     func focusTable() { tableView.window?.makeFirstResponder(tableView) }
 
     func update(providers: [Provider]) {
+        savedProviders = providers
+        prepare()
+    }
+
+    func prepare() { showDraft(savedProviders) }
+
+    private func showDraft(_ providers: [Provider]) {
         let selectedID = self.providers.indices.contains(tableView.selectedRow)
             ? self.providers[tableView.selectedRow].id : nil
         self.providers = providers
@@ -115,7 +137,7 @@ final class ProviderOrderWindowController: NSWindowController, NSTableViewDataSo
                    row: Int, dropOperation operation: NSTableView.DropOperation) -> Bool {
         guard let source = draggedRow(from: info, row: row, operation: operation) else { return false }
         tableView.selectRowIndexes(IndexSet(integer: source), byExtendingSelection: false)
-        onOrderChange?(ProviderOrder.moving(providers.map(\.id), from: source, to: row))
+        move(from: source, to: row)
         return true
     }
 
@@ -132,10 +154,27 @@ final class ProviderOrderWindowController: NSWindowController, NSTableViewDataSo
         let destination = source + offset
         guard providers.indices.contains(source), providers.indices.contains(destination) else { return }
         let insertionRow = destination > source ? destination + 1 : destination
-        onOrderChange?(ProviderOrder.moving(providers.map(\.id), from: source, to: insertionRow))
+        move(from: source, to: insertionRow)
     }
 
-    @objc private func restoreDefault(_ sender: Any?) { onOrderChange?(nil) }
+    private func move(from source: Int, to destination: Int) {
+        let ids = ProviderOrder.moving(providers.map(\.id), from: source, to: destination)
+        showDraft(ProviderOrder.ordered(providers, savedIDs: ids))
+    }
+
+    @objc private func restoreDefault(_ sender: Any?) { showDraft(defaultProviders) }
+
+    @objc private func saveOrder() {
+        let ids = providers.map(\.id)
+        savedProviders = providers
+        onOrderChange?(ids == defaultProviders.map(\.id) ? nil : ids)
+        closeEditor()
+    }
+
+    @objc private func closeEditor() {
+        if let onRequestClose { onRequestClose() }
+        else { close() }
+    }
 }
 
 @MainActor

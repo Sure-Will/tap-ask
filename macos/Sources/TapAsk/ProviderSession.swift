@@ -104,6 +104,7 @@ final class ProviderSession {
         webDelegate.onLoadStateChange = nil
         webDelegate.onNavigationNotice = nil
         webDelegate.onCommit = nil
+        webDelegate.onFinish = nil
         webDelegate.onProcessTermination = nil
         webDelegate.onCreatePopup = nil
         webDelegate.onClose = nil

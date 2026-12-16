@@ -46,16 +46,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let retentionNow: () -> ContinuousClock.Instant
     private var retentionPolicy = SessionRetentionPolicy()
     private(set) var backgroundPageReleaseTask: Task<Void, Never>?
-    private var hiddenPageLifetime = HiddenPageLifetime()
-    private var hiddenPageReleaseTask: Task<Void, Never>?
     private(set) var loginPopup: LoginPopup?
     private lazy var shortcutController = GlobalShortcutController(defaults: defaults) { [weak self] shortcut in
-        try HotKey(shortcut: shortcut) { [weak self] in self?.togglePanel() }
+        try HotKey(shortcut: shortcut) { [weak self] in
+            guard self?.settingsPopover?.isShowingShortcut != true else { return }
+            self?.togglePanel()
+        }
     }
     private(set) var statusItem: NSStatusItem?
     private var presentedStatus: StatusPresentation?
     private var hotKeyStartedAt: UInt64?
     private var needsWebFocus = false
+    private var composerFocusTask: Task<Void, Never>?
     #if DEBUG
     private var soakTask: Task<Void, Never>?
     #endif
@@ -72,7 +74,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         super.init()
     }
 
-    deinit { backgroundPageReleaseTask?.cancel(); hiddenPageReleaseTask?.cancel() }
+    deinit {
+        backgroundPageReleaseTask?.cancel()
+        composerFocusTask?.cancel()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
@@ -116,7 +121,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             #endif
         }
         if (!launchedAtLogin && !launchedAfterIdleUpdate) || hotKeyUnavailable { presentPanel() }
-        else { scheduleHiddenPageRelease() }
         #if DEBUG
         startSoakIfRequested()
         #endif
@@ -125,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func configurePanel() {
         panel = ChatPanel(defaults: defaults)
         panel.onCancel = { [weak self] in self?.hidePanel() }
+        panel.onFocusInterrupted = { [weak self] in self?.cancelComposerFocus() }
         panel.onRetry = { [weak self] in self?.currentSession?.loadHome() }
         panel.onContextMenu = { [weak self] in self?.makeCurrentPanelMenu() ?? NSMenu() }
         panel.onBecomeKey = { [weak self] in
@@ -172,10 +177,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func presentPanel() {
         releaseExpiredBackgroundPages()
-        releaseIdleCurrentPageIfNeeded()
-        hiddenPageReleaseTask?.cancel()
-        hiddenPageReleaseTask = nil
-        hiddenPageLifetime.show()
         if currentSession == nil, let currentProvider { switchProvider(to: currentProvider) }
         if currentSession?.needsReloadOnDisplay == true { currentSession?.prepareForDisplay() }
         if !panel.isVisible { panel.prepareForPresentation() }
@@ -187,23 +188,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func focusChatWindow() {
+        cancelComposerFocus()
         if let loginPopup {
             panel.orderFront(nil)
             loginPopup.show(relativeTo: panel)
         } else {
             panel.makeKeyAndOrderFront(nil)
             panel.makeFirstResponder(currentSession?.webView)
+            if let currentSession, AXIsProcessTrusted() { requestComposerFocus(currentSession) }
         }
+    }
+
+    private func cancelComposerFocus() {
+        currentSession?.webDelegate.onFinish = nil
+        composerFocusTask?.cancel()
+        composerFocusTask = nil
+    }
+
+    private func requestComposerFocus(_ session: ProviderSession) {
+        let page = session.webView
+        if page.isLoading {
+            session.webDelegate.onFinish = { [weak self, weak session] in
+                guard let self, let session, self.currentSession === session else { return }
+                self.requestComposerFocus(session)
+            }
+            return
+        }
+        guard canFocusComposer(session, in: activeWindow), let screen = NSScreen.screens.first else { return }
+        // AX screen coordinates start at the top left of the primary display.
+        var viewport = panel.convertToScreen(page.convert(page.bounds, to: nil))
+        viewport.origin.y = screen.frame.maxY - viewport.maxY
+        _ = page.accessibilityChildren()
+        composerFocusTask = Task { [weak self, weak session] in
+            let focused = await WebComposerFocus.focus(in: viewport) {
+                guard let self, let session else { return false }
+                return self.canFocusComposer(session, in: self.activeWindow)
+            }
+            guard !Task.isCancelled else { return }
+            AppLog.hotkey.info("phase=composer-focus result=\(focused, privacy: .public)")
+        }
+    }
+
+    private var activeWindow: NSWindow? {
+        NSApp.isActive && !NSApp.isHidden ? NSApp.keyWindow : nil
+    }
+
+    func canFocusComposer(_ session: ProviderSession, in activeWindow: NSWindow?) -> Bool {
+        currentSession === session && loginPopup == nil && panel.isVisible && activeWindow === panel
+            && session.webView.pageFindBar == nil
+            && session.loadState == .loaded && !session.webView.isLoading
+            && LastPage.saved(from: session.webView.url, policy: session.policy) != nil
     }
 
     func switchProvider(to provider: Provider) {
         // Check before lookup: a delayed timer must not revive an expired cached page.
         releaseExpiredBackgroundPages()
-        releaseIdleCurrentPageIfNeeded()
         if let currentSession, currentSession.policy.provider.id == provider.id {
             currentSession.prepareForDisplay()
             return
         }
+        currentSession?.saveCurrentPage()
         if currentProvider?.id != provider.id { closeLoginPopup(restoreFocus: false) }
         let existing = sessions[provider.id]
         let session = existing ?? makeSession(for: provider)
@@ -214,6 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Shared assembly path; initial loading is separate so idle lifecycle fixtures need no network.
     func displaySession(_ session: ProviderSession) {
+        cancelComposerFocus()
+        currentSession?.webView.pageFindBar?.close()
         sessions[session.policy.provider.id] = session
         currentSession = session
         currentProvider = session.policy.provider
@@ -231,11 +277,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Termination releases both the visible page and the cached background pages.
     func removeAllSessions() {
+        cancelComposerFocus()
         backgroundPageReleaseTask?.cancel()
         backgroundPageReleaseTask = nil
-        hiddenPageReleaseTask?.cancel()
-        hiddenPageReleaseTask = nil
-        hiddenPageLifetime.show()
         retentionPolicy.reset()
         for session in sessions.values { session.dispose() }
         panel?.makeFirstResponder(nil)
@@ -347,41 +391,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func hidePanel() {
+        cancelComposerFocus()
         needsWebFocus = false
         hotKeyStartedAt = nil
+        currentSession?.saveCurrentPage()
+        currentSession?.webView.pageFindBar?.close()
         loginPopup?.hide()
         panel.orderOut(nil)
         NSApp.hide(nil)
-        scheduleHiddenPageRelease()
-    }
-
-    private func scheduleHiddenPageRelease() {
-        guard currentSession != nil else { return }
-        hiddenPageLifetime.hide(at: retentionNow())
-        hiddenPageReleaseTask?.cancel()
-        guard let deadline = hiddenPageLifetime.deadline else { return }
-        hiddenPageReleaseTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(until: deadline, clock: .continuous) }
-            catch { return }
-            guard !Task.isCancelled, let self else { return }
-            self.releaseExpiredBackgroundPages()
-            self.releaseIdleCurrentPageIfNeeded()
-        }
-    }
-
-    func releaseIdleCurrentPageIfNeeded() {
-        guard panel?.isVisible == false, hiddenPageLifetime.hasExpired(at: retentionNow()),
-              let session = currentSession else { return }
-        panel.makeFirstResponder(nil)
-        panel.pageView = nil
-        sessions.removeValue(forKey: session.policy.provider.id)
-        currentSession = nil
-        session.dispose()
-        retentionPolicy.reset()
-        hiddenPageLifetime.show()
-        hiddenPageReleaseTask?.cancel()
-        hiddenPageReleaseTask = nil
-        AppLog.lifecycle.info("phase=page-release reason=idle provider=\(session.policy.provider.id, privacy: .public)")
     }
 
     private func recordKeyLatency() {
@@ -404,7 +421,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func reloadCurrentProvider() {
         if currentSession == nil, let currentProvider {
             switchProvider(to: currentProvider)
-            if panel.isVisible == false { scheduleHiddenPageRelease() }
         } else { currentSession?.reload() }
     }
 
@@ -518,7 +534,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func showSettingsPopover(_ section: SettingsPopoverController.Section) {
         if shortcutSettingsWindow == nil {
             if providerOrderWindow == nil {
-                let order = ProviderOrderWindowController(providers: orderedProviders)
+                let order = ProviderOrderWindowController(providers: catalog.providers)
+                order.update(providers: orderedProviders)
                 order.onOrderChange = { [weak self] ids in self?.saveProviderOrder(ids) }
                 providerOrderWindow = order
             }

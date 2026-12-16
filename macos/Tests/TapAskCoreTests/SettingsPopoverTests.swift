@@ -81,11 +81,19 @@ final class SettingsPopoverTests: XCTestCase {
             timestamp: 0, windowNumber: 0, context: nil, characters: "\u{F701}",
             charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: UInt16(kVK_DownArrow)))
         table.keyDown(with: event)
-        XCTAssertEqual(changed, ["claude", "chatgpt", "gemini", "deepseek", "grok", "doubao"])
+        XCTAssertNil(changed)
+        XCTAssertEqual(table.selectedRow, 1)
         let close = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
             timestamp: 0, windowNumber: try XCTUnwrap(table.window).windowNumber, context: nil,
             characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: UInt16(kVK_ANSI_W)))
         NSApp.sendEvent(close)
+        XCTAssertFalse(settings.isShown)
+        settings.show(.providerOrder, relativeTo: button, shortcut: .defaultShortcut)
+        XCTAssertNil(changed)
+        XCTAssertEqual(table.selectedRow, 0)
+        table.keyDown(with: event)
+        try XCTUnwrap(content.subviews.compactMap { $0 as? NSButton }.first { $0.title == "保存" }).performClick(nil)
+        XCTAssertEqual(changed, ["claude", "chatgpt", "gemini", "deepseek", "grok", "doubao"])
         XCTAssertFalse(settings.isShown)
     }
 }

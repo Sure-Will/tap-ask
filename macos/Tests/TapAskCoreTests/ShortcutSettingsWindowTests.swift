@@ -165,6 +165,11 @@ final class ShortcutSettingsWindowTests: XCTestCase {
             (kVK_ANSI_Q, "q", .command),
             (kVK_ANSI_W, "w", .command),
             (kVK_ANSI_1, "1", .command),
+            (kVK_ANSI_F, "f", .command),
+            (kVK_ANSI_Equal, "+", [.command, .shift]),
+            (kVK_ANSI_Equal, "=", .command),
+            (kVK_ANSI_Minus, "-", .command),
+            (kVK_ANSI_0, "0", .command),
             (255, "", .control),
         ] {
             XCTAssertTrue(window.performKeyEquivalent(with: try key(code, character, flags)))

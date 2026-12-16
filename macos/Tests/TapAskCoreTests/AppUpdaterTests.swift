@@ -35,10 +35,11 @@ final class AppUpdaterTests: XCTestCase {
         let suite = "TapAsk.IdleUpdateTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        var now = ContinuousClock.now
-        let owner = AppDelegate(catalog: catalog, defaults: defaults, updater: updater, websiteDataStore: .nonPersistent(),
-                                retentionNow: { now })
+        let owner = AppDelegate(catalog: catalog, defaults: defaults, updater: updater, websiteDataStore: .nonPersistent())
         owner.configurePanel()
+        owner.installStatusItem()
+        let statusItem = try XCTUnwrap(owner.statusItem)
+        defer { NSStatusBar.system.removeStatusItem(statusItem) }
         defer { owner.closeLoginPopup(restoreFocus: false); owner.removeAllSessions(); owner.panel.orderOut(nil) }
         let session = owner.makeSession(for: catalog.providers[0])
         owner.displaySession(session)
@@ -46,10 +47,9 @@ final class AppUpdaterTests: XCTestCase {
         configuration.websiteDataStore = .nonPersistent()
         _ = owner.openLoginPopup(configuration: configuration, policy: session.policy, initialURL: nil)
         owner.panel.onCancel?()
-        now = now.advanced(by: .seconds(1_800))
         updater.updateReadyToInstall = true
-        owner.releaseIdleCurrentPageIfNeeded()
-        XCTAssertNil(owner.currentSession)
+        updater.onStateChange?()
+        XCTAssertTrue(owner.currentSession === session)
         XCTAssertNotNil(owner.loginPopup)
         XCTAssertEqual(updater.installCount, 0)
         owner.closeLoginPopup(restoreFocus: false)
