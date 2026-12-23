@@ -5,11 +5,11 @@
   <p>需要时打开，问完后收起，继续手头的事。</p>
   <p>ChatGPT · Claude · Gemini · DeepSeek · Grok · 豆包</p>
   <p>
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.16/TapAsk-0.1.16-macOS.dmg"><strong>下载 macOS</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
-    <a href="https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Portable.zip">Windows 便携版</a>
+    <a href="https://github.com/Sure-Will/tap-ask/releases/latest/download/TapAsk-macOS.dmg"><strong>下载 macOS</strong></a> ·
+    <a href="https://github.com/Sure-Will/tap-ask/releases/latest/download/TapAsk-win-Setup.exe"><strong>下载 Windows</strong></a> ·
+    <a href="https://github.com/Sure-Will/tap-ask/releases/latest/download/TapAsk-win-Portable.zip">Windows 便携版</a>
   </p>
-  <p>当前下载：Windows 0.1.15 · macOS 0.1.16 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
+  <p>两端使用同一个版本号 · <a href="https://github.com/Sure-Will/tap-ask/releases">查看所有版本</a></p>
 </div>
 
 ## TapAsk 能做什么
@@ -26,8 +26,8 @@ TapAsk 把六家 AI 网站放在同一个小窗口里。你可以在写代码、
 
 | 平台 | 下载 | 系统要求 |
 | --- | --- | --- |
-| macOS | [通用安装包](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.16/TapAsk-0.1.16-macOS.dmg) | macOS 14 或更高版本，支持 Apple 芯片和 Intel |
-| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/download/v0.1.15/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
+| macOS | [通用安装包](https://github.com/Sure-Will/tap-ask/releases/latest/download/TapAsk-macOS.dmg) | macOS 14 或更高版本，支持 Apple 芯片和 Intel |
+| Windows | [安装版](https://github.com/Sure-Will/tap-ask/releases/latest/download/TapAsk-win-Setup.exe) · [便携版](https://github.com/Sure-Will/tap-ask/releases/latest/download/TapAsk-win-Portable.zip) | Windows x64，需要 WebView2 Runtime |
 
 ### macOS
 
@@ -69,11 +69,11 @@ xattr -dr com.apple.quarantine /Applications/TapAsk.app
 
 拖动浮窗顶部中央的短白条可以移动窗口，拖动边缘可以调整大小。Mac 上也可以右键白条，切换服务商、重新加载或打开快捷键及排序设置。
 
-macOS 0.1.16 和 Windows 0.1.15 均支持在主窗口和登录弹窗中查找、缩放网页。Mac 用 ⌘F 查找、⌘+ 或 ⌘- 缩放、⌘0 恢复 100%，Windows 把 ⌘ 换成 Ctrl。此前已设为全局呼出键的组合仍会优先呼出 TapAsk。
+两端都支持在主窗口和登录弹窗中查找、缩放网页。Mac 用 ⌘F 查找、⌘+ 或 ⌘- 缩放、⌘0 恢复 100%，Windows 把 ⌘ 换成 Ctrl。此前已设为全局呼出键的组合仍会优先呼出 TapAsk。
 
 调整服务商顺序后，点“保存”生效。点“取消”或点击面板外部可放弃修改。
 
-Mac 版从 0.1.16 起，获得辅助功能权限后，呼出浮窗时会尝试将光标放回当前页唯一可编辑的多行输入框。未授权时仍可正常呼出和使用网页，输入框焦点由网站管理。
+Mac 版获得辅助功能权限后，呼出浮窗时会尝试将光标放回当前页唯一可编辑的多行输入框。未授权时仍可正常呼出和使用网页，输入框焦点由网站管理。
 
 ## 常见问题
 
@@ -83,7 +83,7 @@ Mac 版从 0.1.16 起，获得辅助功能权限后，呼出浮窗时会尝试�
 
 **收起浮窗和退出有什么区别？**
 
-收起后 TapAsk 仍在运行。macOS 0.1.16 起，收起浮窗会保留当前网页，即使超过 30 分钟也不会因闲置而释放。Windows 隐藏时会降低网页的内存目标。网页进程退出后，再次呼出可能需要重新加载。
+收起后 TapAsk 仍在运行。macOS 上收起浮窗会保留当前网页，即使超过 30 分钟也不会因闲置而释放。Windows 隐藏时会降低网页的内存目标。网页进程退出后，再次呼出可能需要重新加载。
 
 要完全退出，请在菜单栏或托盘的右键菜单中选择“退出 TapAsk”。发布版默认每天在后台检查更新，下载好的更新会在正常退出后安装；当前网页状态无法可靠确认时，不会主动静默重启。更新下载后可从菜单选择“立即安装并重启”。更新会保留登录数据、服务商顺序和窗口偏好，但不保证保留未发送的网页草稿。
 

@@ -2,6 +2,7 @@
 # Build an isolated, universal debug app. Never launches it or registers a login item.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+VERSION="$(../scripts/read-version.sh)"
 
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache"
@@ -14,6 +15,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TapAsk" "$APP/Contents/MacOS/TapAsk-Debug"
 cp Info.plist "$APP/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleIdentifier -string io.github.sure-will.tap-ask.debug "$APP/Contents/Info.plist"
 plutil -replace CFBundleName -string 'TapAsk Debug' "$APP/Contents/Info.plist"
 plutil -replace CFBundleDisplayName -string 'TapAsk Debug' "$APP/Contents/Info.plist"

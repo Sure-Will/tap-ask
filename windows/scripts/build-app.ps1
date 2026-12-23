@@ -1,6 +1,7 @@
 param([string]$OutputDirectory, [string]$Version)
 
 $ErrorActionPreference = 'Stop'
+if (-not $Version) { $Version = & (Join-Path $PSScriptRoot 'read-version.ps1') }
 $windowsRoot = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $windowsRoot 'src/TapAsk/TapAsk.csproj'
 $output = if ($OutputDirectory) { $OutputDirectory } else { Join-Path $windowsRoot 'build/app' }
@@ -16,11 +17,8 @@ if ($command) {
     if (-not (Test-Path -LiteralPath $dotnet)) { throw '.NET 10 SDK not found.' }
 }
 
-$publishArgs = @('publish', $project, '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true', '--output', $output)
-if ($Version) {
-    $publishArgs += "-p:Version=$Version"
-    $publishArgs += '-p:IncludeSourceRevisionInInformationalVersion=false'
-}
+$publishArgs = @('publish', $project, '--configuration', 'Release', '--runtime', 'win-x64', '--self-contained', 'true', '--output', $output,
+    "-p:Version=$Version", '-p:IncludeSourceRevisionInInformationalVersion=false')
 & $dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 Write-Host "TapAsk: $output"

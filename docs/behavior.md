@@ -97,11 +97,11 @@ Windows 呼出主窗口时，通过 WebView2 原生 DOM/CSS 协议查找唯一�
 
 ## 自动更新与分发
 
-app 的 `SUFeedURL` 固定为 `https://github.com/Sure-Will/tap-ask/releases/latest/download/appcast.xml`。发布包包含 Sparkle framework 及安装辅助程序，使用 `SUPublicEDKey` 验证 Ed25519 更新签名，并开启解包前验证。私钥保存在登录钥匙串的 `io.github.sure-will.tap-ask.updates` 账号中，不随源码或更新包分发。每次正式发布递增 `CFBundleVersion`，并将同一批生成的 appcast、DMG、SHA-256 文件完整附加到 Release 草稿，附件核对完成后再发布并设为 Latest。
+app 的 `SUFeedURL` 固定为 `https://github.com/Sure-Will/tap-ask/releases/latest/download/appcast.xml`。发布包包含 Sparkle framework 及安装辅助程序，使用 `SUPublicEDKey` 验证 Ed25519 更新签名，并开启解包前验证。私钥保存在登录钥匙串的 `io.github.sure-will.tap-ask.updates` 账号中，不随源码或更新包分发。两端共用根目录 `VERSION` 中的版本号，每次正式发布一起升级；Mac 同时递增 `CFBundleVersion`，并将同一批生成的 appcast、DMG、SHA-256 文件完整附加到 Release 草稿，附件核对完成后再发布并设为 Latest。
 
 当前沿用 ad-hoc 签名，没有 Developer ID 或 Apple 公证。构建脚本接受 `CODE_SIGN_IDENTITY`，默认 `-`；仅 ad-hoc 主 app 添加 `com.apple.security.cs.disable-library-validation` entitlement，以允许 Hardened Runtime 加载 Sparkle。更新保留同一 bundle identifier、网站数据和偏好设置，不清理用户数据。编译、签名校验及自动化测试通过不表示自动更新已经完成真机验收。
 
-Windows 本地测试安装包使用 Velopack `win` 通道；双端同一个正式 Release 需要同时包含 Mac 的 appcast、DMG、校验文件，以及 Windows 的 `releases.win.json` 和更新包、安装包。混合附件的更新源已用模拟 Release 测试；Velopack 安装器、启动器和更新器可以在本机诊断日志中记录安装路径，网页地址和令牌仍不能记录。真实安装与升级尚需验收。
+Windows 本地测试安装包使用 Velopack `win` 通道；双端同一个正式 Release 需要同时包含 Mac 的 appcast、DMG、校验文件，以及 Windows 的 `releases.win.json` 和更新包、安装包，两端版本号必须一致，发布前由 `scripts/check-release.py` 核对。混合附件的更新源已用模拟 Release 测试；Velopack 安装器、启动器和更新器可以在本机诊断日志中记录安装路径，网页地址和令牌仍不能记录。真实安装与升级尚需验收。
 
 ## 手动验收清单
 

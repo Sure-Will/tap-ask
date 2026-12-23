@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/make-dmg.sh
-VERSION="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
+VERSION="$(../scripts/read-version.sh)"
 ACCOUNT="io.github.sure-will.tap-ask.updates"
 TOOLS="$PWD/.build/artifacts/sparkle/Sparkle/bin"
 PUBLIC_KEY="$("$TOOLS/generate_keys" --account "$ACCOUNT" -p)"
@@ -27,4 +27,6 @@ SIGNATURE="$("$TOOLS/sign_update" --account "$ACCOUNT" -p "$STAGING_DIR/$DMG")"
 )
 mkdir -p build/updates
 cp "$STAGING_DIR/$DMG" "$STAGING_DIR/$DMG.sha256" "$STAGING_DIR/appcast.xml" build/updates/
-echo "Prepared build/updates/appcast.xml, $DMG and $DMG.sha256"
+# Same file under a fixed name, so the README can always link to the latest release.
+cp "$STAGING_DIR/$DMG" build/updates/TapAsk-macOS.dmg
+echo "Prepared build/updates/appcast.xml, $DMG, $DMG.sha256 and TapAsk-macOS.dmg"

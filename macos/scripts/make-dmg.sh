@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 scripts/build-app.sh
-VERSION="$(plutil -extract CFBundleShortVersionString raw -o - Info.plist)"
+VERSION="$(../scripts/read-version.sh)"
 DMG="build/TapAsk-$VERSION-macOS.dmg"
 STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tapask-dmg.XXXXXX")"
 trap 'rm -rf "$STAGING_DIR"' EXIT

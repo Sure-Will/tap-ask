@@ -2,6 +2,7 @@
 # Assemble a signed universal app. Never launches it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+VERSION="$(../scripts/read-version.sh)"
 
 export CLANG_MODULE_CACHE_PATH="$PWD/.build/ModuleCache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.build/ModuleCache"
@@ -14,6 +15,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN_DIR/TapAsk" "$APP/Contents/MacOS/TapAsk"
 cp Info.plist "$APP/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 cp ../shared/providers.json "$APP/Contents/Resources/providers.json"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 plutil -lint "$APP/Contents/Info.plist"

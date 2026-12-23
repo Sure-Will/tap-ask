@@ -2,6 +2,12 @@
 
 TapAsk 的 macOS 和 Windows 版本分别使用原生实现。服务商列表在 `shared/providers.json`，导航规则的测试用例在 `shared/policy-cases.json`。具体行为和手工验收清单见 [行为约定](behavior.md)，Windows 开发方案见 [Windows 开发方案](windows-plan.md)。
 
+## 版本号
+
+两端共用一个版本号，写在仓库根目录的 `VERSION`，构建和打包脚本都从这里读取。每次正式发布两端一起升、一起重新打包，只改了一端也一样，不沿用另一端的旧安装包。
+
+`macos/Info.plist` 不写版本号，由构建脚本填入；其中的 `CFBundleVersion` 是 Mac 内部的 build 号，每次发布加一。
+
 ## macOS
 
 ### 构建与测试
@@ -35,7 +41,7 @@ swift test --disable-sandbox --skip 'NavigationDelegateTests|ChatPanelTests|Prov
 
 ### 准备自动更新
 
-发布更新前，递增 `macos/Info.plist` 中的 `CFBundleVersion`，并更新 `CFBundleShortVersionString`。Sparkle 的 Ed25519 私钥保存在登录钥匙串，账号为 `io.github.sure-will.tap-ask.updates`；公钥写入应用的 `SUPublicEDKey`，并用于在解包前验证更新签名。私钥不进入仓库，应沿用并妥善备份现有密钥；丢失后会影响已有安装的后续更新。
+发布更新前，更新根目录的 `VERSION`，并递增 `macos/Info.plist` 中的 `CFBundleVersion`。Sparkle 的 Ed25519 私钥保存在登录钥匙串，账号为 `io.github.sure-will.tap-ask.updates`；公钥写入应用的 `SUPublicEDKey`，并用于在解包前验证更新签名。私钥不进入仓库，应沿用并妥善备份现有密钥；丢失后会影响已有安装的后续更新。
 
 在 `macos/` 下运行：
 
@@ -43,7 +49,7 @@ swift test --disable-sandbox --skip 'NavigationDelegateTests|ChatPanelTests|Prov
 scripts/prepare-update.sh
 ```
 
-脚本生成并签名 DMG，在 `build/updates/` 中准备 `appcast.xml`、DMG 和 SHA-256 校验文件，不会上传或发布。签名后不要修改 DMG。更新源是 [最新正式 Release 的 appcast](https://github.com/Sure-Will/tap-ask/releases/latest/download/appcast.xml)。
+脚本生成并签名 DMG，在 `build/updates/` 中准备 `appcast.xml`、DMG、SHA-256 校验文件，以及内容相同、文件名固定的 `TapAsk-macOS.dmg`（供 README 下载链接使用），不会上传或发布。签名后不要修改 DMG。更新源是 [最新正式 Release 的 appcast](https://github.com/Sure-Will/tap-ask/releases/latest/download/appcast.xml)。
 
 ## Windows
 
@@ -67,15 +73,32 @@ cd windows
 本地打包需要 Velopack 的 `vpk` 1.2.161，可将它放在 PATH 中或安装到仓库的 `private/vpk/`。以下命令只生成本地产物，不上传或发布：
 
 ```powershell
-.\scripts\pack.ps1 -Version 0.1.15
+.\scripts\pack.ps1
 ```
 
-产物位于 `windows/build/releases/`，包括 `TapAsk-win-Setup.exe`、便携包、Windows 更新清单和更新包。`pack.ps1` 先调用 Velopack 生成原生安装器，再将其嵌入自包含的 `TapAsk.Setup` 单文件前端，提供目录选择与旧网页数据暂存；更新包及清单保持 Velopack 原格式。安装前端使用现有 .NET/WinForms，无新增 NuGet 依赖。
+版本号默认取自 `VERSION`，只有本地测试升级时才用 `-Version` 指定其他版本。产物位于 `windows/build/releases/`，包括 `TapAsk-win-Setup.exe`、便携包、Windows 更新清单、更新包和 SHA-256 校验文件。
+
+推送 `v*` 标签时，GitHub Actions 会先核对标签与 `VERSION`，再打包并上传构建产物 `TapAsk-windows`，保留 14 天；也可以在 Actions 页面手动运行。CI 不创建或发布 Release。
+
+`pack.ps1` 先调用 Velopack 生成原生安装器，再将其嵌入自包含的 `TapAsk.Setup` 单文件前端，提供目录选择与旧网页数据暂存；更新包及清单保持 Velopack 原格式。安装前端使用现有 .NET/WinForms，无新增 NuGet 依赖。
 
 `dotnet build` 会编译安装前端，正式安装 EXE 必须通过 `scripts/pack.ps1` 生成。安装器支持 `--installto <目录>` 和 `--silent`；静默模式不显示界面、不启动程序。已有安装沿用原目录；安装前须退出 TapAsk。安装升级、开机自启、真实账号迁移及整机关机仍需实机验收。
 
 ## 正式发布
 
-macOS 和 Windows 共用一个正式 Release。发布前，先上传并核对同一批 Mac 的 appcast、DMG 和校验文件，以及 Windows 的更新清单、更新包和安装包；确认附件齐全后，再发布并设为 Latest。如果只更新一端，也需要确保另一端的下载和更新文件仍然可用。
+macOS 和 Windows 共用一个正式 Release，版本号必须一致：
 
-README 的平台下载链接指向具体版本。发布新版本时，一并核对这些链接和页面中标注的版本号。
+1. 更新 `VERSION`，递增 `CFBundleVersion`，提交后打上对应的 `v<版本>` 标签并推送。
+2. 在 Mac 上运行 `macos/scripts/prepare-update.sh`；从该标签的 Actions 运行中下载 `TapAsk-windows`。
+3. 将两端这一版的全部产物放进同一个空目录，在仓库根目录检查：
+
+   ```bash
+   scripts/check-release.py <目录> --tag v<版本>
+   ```
+
+   缺少文件、混入旧版文件，或标签、安装包、更新清单、校验值对不上时，检查会失败，此时不能发布。
+4. 将目录中的文件全部上传到 Release 草稿，核对附件后再发布并设为 Latest。
+
+更新说明分“Mac”和“Windows”两栏；没有改动的一端写“本次无功能变化，仅同步版本号”。
+
+README 的下载链接固定指向 Latest，发版后不用修改。因此每个 Latest Release 都必须包含 `TapAsk-macOS.dmg`、`TapAsk-win-Setup.exe` 和 `TapAsk-win-Portable.zip`。

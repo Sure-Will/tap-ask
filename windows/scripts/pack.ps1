@@ -1,9 +1,11 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Version,
+    # Defaults to the shared VERSION file. Override only for local update tests.
+    [string]$Version,
     [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $Version) { $Version = & (Join-Path $PSScriptRoot 'read-version.ps1') }
 $windowsRoot = Split-Path -Parent $PSScriptRoot
 $repoRoot = Split-Path -Parent $windowsRoot
 $appDirectory = Join-Path $windowsRoot 'build/package-app'
@@ -40,4 +42,9 @@ $dotnet = if ($dotnetCommand) { $dotnetCommand.Source } else { Join-Path $repoRo
     '-p:DebugType=None' '-p:DebugSymbols=false'
 if ($LASTEXITCODE -ne 0) { throw "Setup publish failed with exit code $LASTEXITCODE" }
 Copy-Item -LiteralPath (Join-Path $setupDirectory 'TapAsk.Setup.exe') -Destination (Join-Path $releases 'TapAsk-win-Setup.exe') -Force
+$checksums = foreach ($name in 'TapAsk-win-Setup.exe', 'TapAsk-win-Portable.zip', "TapAsk-$Version-full.nupkg") {
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $releases $name)).Hash.ToLowerInvariant()
+    "$hash  $name`n"
+}
+Set-Content -LiteralPath (Join-Path $releases "TapAsk-$Version-win.sha256") -Value (-join $checksums) -Encoding Ascii -NoNewline
 Write-Host "Local packages: $releases"
