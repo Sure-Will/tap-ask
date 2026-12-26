@@ -8,6 +8,8 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
     private static let normalMinimumSize = NSSize(width: 360, height: 480)
     private let defaults: UserDefaults
     private var savedFrame: NSRect?
+    private var isExpanded = false
+    private var liveResizeStartSize: NSSize?
     private let pageContainer = NSView()
     private let dragStrip = PanelDragView()
     private let originBadge = OriginBadgeView()
@@ -69,6 +71,7 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
         }
         delegate = self
         contentView = pageContainer
+        dragStrip.onDoubleClick = { [weak self] in self?.toggleExpansion() }
         dragStrip.translatesAutoresizingMaskIntoConstraints = false
         pageContainer.addSubview(dragStrip)
         NSLayoutConstraint.activate([
@@ -156,20 +159,36 @@ final class ChatPanel: NSPanel, NSWindowDelegate {
         prepareForPresentation(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
     }
 
+    private func toggleExpansion() {
+        guard let screen else { return }
+        if !isExpanded { saveFrame() }
+        isExpanded.toggle()
+        prepareForPresentation(screenFrame: screen.frame, visibleFrame: screen.visibleFrame)
+    }
+
     func prepareForPresentation(screenFrame: NSRect, visibleFrame: NSRect) {
-        let fittedFrame = chatPanelFrame(currentFrame: frame, savedFrame: savedFrame,
-                                        screenFrame: screenFrame, visibleFrame: visibleFrame)
+        let fittedFrame = isExpanded ? visibleFrame : chatPanelFrame(
+            currentFrame: frame, savedFrame: savedFrame, screenFrame: screenFrame, visibleFrame: visibleFrame)
         // AppKit's minimum must allow the same tiny-screen exception as the geometry.
         // Restore the usual constraint on the next presentation on a larger display.
         minSize = NSSize(width: min(Self.normalMinimumSize.width, visibleFrame.width),
                          height: min(Self.normalMinimumSize.height, visibleFrame.height))
-        setFrame(fittedFrame, display: false)
+        setFrame(fittedFrame, display: isVisible)
         saveFrame()
     }
 
     private func saveFrame() {
+        guard !isExpanded else { return }
         savedFrame = frame
         defaults.set(NSStringFromRect(frame), forKey: Self.frameKey)
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) { liveResizeStartSize = frame.size }
+    func windowDidEndLiveResize(_ notification: Notification) {
+        defer { liveResizeStartSize = nil }
+        guard isExpanded, let liveResizeStartSize, liveResizeStartSize != frame.size else { return }
+        isExpanded = false
+        saveFrame()
     }
 
     func windowDidMove(_ notification: Notification) { saveFrame() }
@@ -187,6 +206,7 @@ final class PanelDragView: NSView {
     static let height: CGFloat = 24
     static let handleSize = NSSize(width: 36, height: 4)
     var onContextMenu: (() -> NSMenu)?
+    var onDoubleClick: (() -> Void)?
 
     var handleRect: NSRect {
         NSRect(x: bounds.midX - Self.handleSize.width / 2,
@@ -222,7 +242,10 @@ final class PanelDragView: NSView {
 
     override var mouseDownCanMoveWindow: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { onDoubleClick?() }
+        else { window?.performDrag(with: event) }
+    }
     override func menu(for event: NSEvent) -> NSMenu? { onContextMenu?() }
 }
 

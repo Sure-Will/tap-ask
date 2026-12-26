@@ -6,10 +6,19 @@ namespace TapAsk;
 // Only the 60x20 hit area sits above the webpage; its background is almost transparent.
 internal sealed class DragHandleForm(Form owner) : LayeredOverlayForm(owner)
 {
+    public event Action? ToggleExpansionRequested;
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Left) MovePanel(2); // HTCAPTION
+        if (e.Button != MouseButtons.Left) return;
+        if (e.Clicks == 2)
+        {
+            Panel.Activate();
+            ToggleExpansionRequested?.Invoke();
+            return;
+        }
+        MovePanel(2); // HTCAPTION
     }
 
     protected override void OnHandleCreated(EventArgs e)

@@ -10,7 +10,7 @@ namespace TapAsk;
 internal sealed class MainForm : Form
 {
     private const int WmHotkey = 0x0312, WsExToolWindow = 0x80;
-    private const int WmNcCalcSize = 0x0083, WmNcHitTest = 0x0084;
+    private const int WmNcCalcSize = 0x0083, WmNcHitTest = 0x0084, WmNcLButtonDown = 0x00A1;
     private const int WmQueryEndSession = 0x0011, WmEndSession = 0x0016;
     private const string CheckUpdateKey = "check-update", InstallUpdateKey = "install-update";
     private readonly NotifyIcon tray;
@@ -47,6 +47,7 @@ internal sealed class MainForm : Form
     private bool sessionEnding, browserRecoveryPending;
     private bool installUpdateOnExit, startHiddenAfterUpdate;
     private bool suppressInitialShow;
+    private bool expanded;
     private bool suppressPopupFocus;
     private bool environmentStarted;
     private IntPtr previousForeground;
@@ -89,7 +90,9 @@ internal sealed class MainForm : Form
         Shown += (_, _) =>
         {
             resizeBorder = new ResizeBorderForm(this); resizeBorder.Show(this); resizeBorder.UpdatePosition();
-            dragHandle = new DragHandleForm(this); dragHandle.Show(this); dragHandle.UpdatePosition();
+            dragHandle = new DragHandleForm(this);
+            dragHandle.ToggleExpansionRequested += ToggleExpansion;
+            dragHandle.Show(this); dragHandle.UpdatePosition();
             originOverlay = new InfoOverlayForm(this); originOverlay.InitializeOverlay();
             noticeOverlay = new InfoOverlayForm(this); noticeOverlay.InitializeOverlay();
             loadingOverlay = new InfoOverlayForm(this, centered: true, retry: () => ActiveSession?.Reload()); loadingOverlay.InitializeOverlay();
@@ -97,7 +100,15 @@ internal sealed class MainForm : Form
         };
         Move += (_, _) => UpdateOverlays();
         Resize += (_, _) => UpdateOverlays();
-        DpiChanged += (_, _) => UpdateOverlays();
+        DpiChanged += (_, _) =>
+        {
+            UpdateOverlays();
+            // WinForms applies the suggested DPI-scaled bounds after this event.
+            if (expanded) BeginInvoke(() =>
+            {
+                if (expanded && Visible && !Stopping) PlaceOnScreen(Screen.FromControl(this));
+            });
+        };
         VisibleChanged += (_, _) =>
         {
             if (Stopping) return;
@@ -200,6 +211,19 @@ internal sealed class MainForm : Form
             return;
         }
         if (message.Msg == WmNcCalcSize && message.WParam != IntPtr.Zero) { message.Result = IntPtr.Zero; return; }
+        if (expanded && message.Msg == WmNcLButtonDown &&
+            message.WParam.ToInt32() is >= (int)FrameHit.Left and <= (int)FrameHit.BottomRight)
+        {
+            // ResizeEnd also fires after moving. Only a completed edge drag replaces the normal size.
+            var before = Size;
+            base.WndProc(ref message);
+            if (Size != before && !Stopping)
+            {
+                expanded = false;
+                SaveFrame();
+            }
+            return;
+        }
         if (message.Msg == WmNcHitTest)
         {
             base.WndProc(ref message);
@@ -837,7 +861,7 @@ internal sealed class MainForm : Form
         try { VirtualDesktop.MoveToForegroundDesktop(Handle, foreground); }
         catch (COMException) { NavigationLog.Write(provider.Id, "virtual-desktop", null, "move-failed"); }
         PlaceOnCursorScreen();
-        Show(); WindowState = FormWindowState.Normal; Activate();
+        Show(); Activate();
         if (ActiveSession is null || interruptedLoginUrl is not null) RestoreAfterBrowserExit();
         if (ActiveSession is { } active) RecoverSession(active);
         if (loginPopup is { IsDisposed: false } popup) { popup.PlaceNear(this); popup.Show(this); popup.Activate(); popup.View.Focus(); }
@@ -855,13 +879,33 @@ internal sealed class MainForm : Form
     }
     private void ExitApp() { if (sessionEnding) return; quitting = true; Close(); }
 
+    private void ToggleExpansion()
+    {
+        var screen = Screen.FromControl(this);
+        // A drag to the top edge can also put Windows into its own maximized state.
+        WindowState = FormWindowState.Normal;
+        SaveFrame();
+        expanded = !expanded;
+        PlaceOnScreen(screen);
+    }
+
     private void PlaceOnCursorScreen()
     {
-        var screen = Screen.FromPoint(Cursor.Position);
-        var preferred = settings.GetPanelFrame() ?? ToPanelRect(Bounds);
+        WindowState = FormWindowState.Normal;
+        PlaceOnScreen(Screen.FromPoint(Cursor.Position));
+    }
+
+    private void PlaceOnScreen(Screen screen)
+    {
         var work = ToPanelRect(screen.WorkingArea);
         MinimumSize = new Size(Math.Min((int)Math.Round(360 * DeviceDpi / 96.0), work.Width),
             Math.Min((int)Math.Round(480 * DeviceDpi / 96.0), work.Height));
+        if (expanded)
+        {
+            Bounds = screen.WorkingArea;
+            return;
+        }
+        var preferred = settings.GetPanelFrame() ?? ToPanelRect(Bounds);
         var result = PanelPlacement.Place(preferred, ToPanelRect(screen.Bounds), work,
             Math.Min(MinimumSize.Width, work.Width), Math.Min(MinimumSize.Height, work.Height));
         Bounds = new Rectangle(result.X, result.Y, result.Width, result.Height);
@@ -869,7 +913,7 @@ internal sealed class MainForm : Form
 
     private void SaveFrame()
     {
-        if (Visible && WindowState == FormWindowState.Normal) settings.SavePanelFrame(ToPanelRect(Bounds));
+        if (!expanded && Visible && WindowState == FormWindowState.Normal) settings.SavePanelFrame(ToPanelRect(Bounds));
     }
 
     private static PanelRect ToPanelRect(Rectangle rectangle) => new(rectangle.X, rectangle.Y, rectangle.Width, rectangle.Height);

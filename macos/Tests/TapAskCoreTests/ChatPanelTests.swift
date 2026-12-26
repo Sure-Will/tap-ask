@@ -7,6 +7,27 @@ import XCTest
 /// Requires WindowServer. No page is loaded and no JavaScript is injected.
 final class ChatPanelTests: XCTestCase {
     @MainActor
+    func testDragStripStartsNativeDragOnlyOnSinglePress() throws {
+        final class DragObserver: NSWindow {
+            var drags = 0
+            override func performDrag(with event: NSEvent) { drags += 1 }
+        }
+        _ = NSApplication.shared
+        let window = DragObserver(contentRect: NSRect(x: 0, y: 0, width: 120, height: 24),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+        let strip = PanelDragView(frame: .zero)
+        window.contentView = strip
+        for count in [1, 2] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 60, y: 12),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: count, clickCount: count, pressure: 1))
+            XCTAssertTrue(strip.acceptsFirstMouse(for: event))
+            strip.mouseDown(with: event)
+            XCTAssertEqual(window.drags, 1)
+        }
+    }
+
+    @MainActor
     func testRestoreLoadingPromptUsesSpecificTextAndThenReturnsToHomeText() async throws {
         _ = NSApplication.shared
         let overlay = PageLoadOverlayView()
