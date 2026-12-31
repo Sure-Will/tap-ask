@@ -1,5 +1,3 @@
-using TapAsk.Core;
-
 namespace TapAsk.Setup;
 
 internal static class Program
@@ -7,7 +5,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+#if !NETFRAMEWORK
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+#endif
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         try
@@ -39,27 +39,32 @@ internal static class Program
     }
 }
 
-internal sealed record SetupOptions(bool Silent, bool Help, string? Directory, string? Log, bool Verbose, string[] AppArguments)
+internal sealed class SetupOptions
 {
+    public bool Silent { get; private set; }
+    public bool Help { get; private set; }
+    public string? Directory { get; private set; }
+    public string? Log { get; private set; }
+    public bool Verbose { get; private set; }
+    public string[] AppArguments { get; private set; } = [];
+
     public static SetupOptions Parse(string[] args)
     {
-        bool silent = false, help = false, verbose = false;
-        string? directory = null, log = null;
-        string[] appArguments = [];
+        var options = new SetupOptions();
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--silent": case "-s": silent = true; break;
-                case "--help": case "-h": help = true; break;
-                case "--verbose": case "-v": verbose = true; break;
-                case "--installto": case "-t": directory = Value(args, ref i); break;
-                case "--log": case "-l": log = Value(args, ref i); break;
-                case "--": appArguments = args[(i + 1)..]; i = args.Length; break;
+                case "--silent": case "-s": options.Silent = true; break;
+                case "--help": case "-h": options.Help = true; break;
+                case "--verbose": case "-v": options.Verbose = true; break;
+                case "--installto": case "-t": options.Directory = Value(args, ref i); break;
+                case "--log": case "-l": options.Log = Value(args, ref i); break;
+                case "--": options.AppArguments = args.Skip(i + 1).ToArray(); return options;
                 default: throw new ArgumentException("无法识别安装参数：" + args[i]);
             }
         }
-        return new(silent, help, directory, log, verbose, appArguments);
+        return options;
     }
 
     private static string Value(string[] args, ref int index)

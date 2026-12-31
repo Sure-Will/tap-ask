@@ -1,79 +1,51 @@
-import ApplicationServices
-import Foundation
+import WebKit
 
-/// Only inspect the current process's focused window. WebKit exposes the document
-/// from a different process, so the queries must stay off AppKit's main thread.
+@MainActor
 enum WebComposerFocus {
-    static func focus(in viewport: CGRect, canFocus: @MainActor @Sendable () -> Bool) async -> Bool {
-        let app = AXUIElementCreateApplication(getpid())
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        guard let window = element(app, kAXFocusedWindowAttribute) else { return false }
-        let original = element(app, kAXFocusedUIElementAttribute)
-        // WebKit publishes the accessibility tree asynchronously on first use.
-        while !Task.isCancelled, ContinuousClock.now < deadline {
-            var pending = [(window, false)]
-            var editor: AXUIElement?
-            var foundDocument = false
-            while let (node, inDocument) = pending.popLast() {
-                guard !Task.isCancelled, ContinuousClock.now < deadline else { return false }
-                AXUIElementSetMessagingTimeout(node, 0.15)
-                guard let role = attribute(node, kAXRoleAttribute) as? String else {
-                    if inDocument { return false }
-                    continue
-                }
-                if role == "AXWebArea" {
-                    if inDocument { continue } // Never focus an embedded frame.
-                    foundDocument = true
-                }
-                if inDocument, role == kAXTextAreaRole {
-                    if editable(node, in: viewport) {
-                        guard editor == nil else { return false }
-                        editor = node
-                    }
-                    continue
-                }
-                if role == kAXStaticTextRole || role == kAXImageRole || role == kAXTextFieldRole { continue }
-                let children = attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
-                for child in children { pending.append((child, inDocument || role == "AXWebArea")) }
-            }
-            if let editor {
-                guard await canFocus(), !Task.isCancelled, ContinuousClock.now < deadline,
-                      element(app, kAXFocusedWindowAttribute) == window else { return false }
-                let current = element(app, kAXFocusedUIElementAttribute)
-                if current == editor { return true }
-                guard current == original, !Task.isCancelled else { return false }
-                return AXUIElementSetAttributeValue(editor, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
-            }
-            if foundDocument { return false }
-            do { try await Task.sleep(for: .milliseconds(75)) } catch { return false }
+    // Submit before returning to AppKit so the first key isn't queued ahead of focus.
+    // AppKit determines foreground visibility. WebKit can still report the old hidden
+    // state when a cached page is shown. Recheck the document address in WebKit.
+    static func focus(in view: WKWebView, expectedPage: String,
+                      completion: @escaping @MainActor (Result<Bool, Error>) -> Void) {
+        view.callAsyncJavaScript(script, arguments: ["expectedPage": expectedPage],
+                                 in: nil, in: .defaultClient) { result in
+            completion(result.map { $0 as? Bool == true })
         }
-        return false
     }
 
-    private static func editable(_ node: AXUIElement, in viewport: CGRect) -> Bool {
-        var writable: DarwinBoolean = false
-        var origin = CGPoint.zero
-        var size = CGSize.zero
-        // Check writability only. Neither the draft nor any other page text is read.
-        guard attribute(node, kAXEnabledAttribute) as? Bool == true,
-              AXUIElementIsAttributeSettable(node, kAXValueAttribute as CFString, &writable) == .success,
-              writable.boolValue,
-              let position = attribute(node, kAXPositionAttribute), CFGetTypeID(position) == AXValueGetTypeID(),
-              let dimensions = attribute(node, kAXSizeAttribute), CFGetTypeID(dimensions) == AXValueGetTypeID(),
-              AXValueGetValue(position as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(dimensions as! AXValue, .cgSize, &size) else { return false }
-        let frame = CGRect(origin: origin, size: size)
-        return !frame.isEmpty && viewport.intersects(frame)
+    private static let script = """
+    if (location.origin + location.pathname !== expectedPage) return false;
+
+    function visible(element) {
+        const rect = element.getBoundingClientRect();
+        const left = Math.max(0, rect.left), right = Math.min(innerWidth, rect.right);
+        const top = Math.max(0, rect.top), bottom = Math.min(innerHeight, rect.bottom);
+        if (left >= right || top >= bottom || getComputedStyle(element).visibility !== 'visible') return false;
+        for (let node = element; node; node = node.parentElement) {
+            if (getComputedStyle(node).opacity === '0') return false;
+        }
+        // A hidden, clipped or covered editor must not steal focus from a dialog.
+        return element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
     }
 
-    private static func element(_ node: AXUIElement, _ key: String) -> AXUIElement? {
-        guard let value = attribute(node, key), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+    const excluded = 'input, :disabled, [readonly], [aria-multiline="false" i], ' +
+                     '[role="searchbox" i], [role="combobox" i], [autocomplete="one-time-code" i]';
+    const blocked = '[hidden], [inert], [aria-hidden="true" i], [aria-disabled="true" i], ' +
+                    '[aria-readonly="true" i], [role="search" i], [role="dialog" i], dialog';
+    let editor = null;
+    for (const node of document.querySelectorAll('textarea, [contenteditable]')) {
+        if (!(node instanceof HTMLTextAreaElement) &&
+            (!node.isContentEditable || node.parentElement?.isContentEditable)) continue;
+        if (node.matches(excluded) || node.closest(blocked) || !visible(node)) continue;
+        if (editor) return false;
+        editor = node;
     }
-
-    private static func attribute(_ node: AXUIElement, _ key: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(node, key as CFString, &value) == .success else { return nil }
-        return value
-    }
+    if (!editor) return false;
+    const active = document.activeElement;
+    if (active === editor) return true;
+    if (active?.matches('input, textarea, iframe') || active?.isContentEditable ||
+        active?.closest('dialog, [role="dialog" i]')) return false;
+    editor.focus({ preventScroll: true });
+    return document.activeElement === editor;
+    """
 }

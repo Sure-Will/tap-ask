@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security;
+using System.Text;
 using System.Xml;
 using Microsoft.Win32;
 using TapAsk.Core;
@@ -49,15 +50,13 @@ internal sealed class Installer
                 // Extraction and profile copying may take time. Re-check the target
                 // at the native installer boundary before it is allowed to replace it.
                 target = InstallDirectory.Validate(target, local, roaming, FindInstalledDirectory());
-                var start = new ProcessStartInfo(payload) { UseShellExecute = false };
-                start.ArgumentList.Add("--silent");
-                start.ArgumentList.Add("--installto");
-                start.ArgumentList.Add(target);
-                if (options.Log is not null) { start.ArgumentList.Add("--log"); start.ArgumentList.Add(options.Log); }
-                if (options.Verbose) start.ArgumentList.Add("--verbose");
+                var args = new List<string> { "--silent", "--installto", target };
+                if (options.Log is not null) { args.Add("--log"); args.Add(options.Log); }
+                if (options.Verbose) args.Add("--verbose");
+                var start = new ProcessStartInfo(payload, JoinArguments(args)) { UseShellExecute = false };
                 using var process = Process.Start(start) ?? throw new Win32Exception("无法启动安装程序。");
                 // Keep the app closed until Velopack finishes its install or rollback.
-                await process.WaitForExitAsync();
+                await Task.Run(process.WaitForExit);
                 if (process.ExitCode != 0)
                 {
                     WebViewDataStorage.CancelStagedData(local, stagedHere);
@@ -74,11 +73,32 @@ internal sealed class Installer
 
         if (!options.Silent)
         {
-            var start = new ProcessStartInfo(Path.Combine(target, "TapAsk.exe")) { UseShellExecute = false };
-            start.Environment["VELOPACK_FIRSTRUN"] = "1";
-            foreach (var argument in options.AppArguments) start.ArgumentList.Add(argument);
+            var start = new ProcessStartInfo(Path.Combine(target, "TapAsk.exe"), JoinArguments(options.AppArguments))
+                { UseShellExecute = false };
+            start.EnvironmentVariables["VELOPACK_FIRSTRUN"] = "1";
             using var launched = Process.Start(start) ?? throw new Win32Exception("安装已完成，但无法启动 TapAsk。请从开始菜单打开。");
         }
+    }
+
+    // .NET Framework has no ArgumentList. Escape backslashes before each quote
+    // (including the closing quote) so Windows can reconstruct every argument.
+    internal static string JoinArguments(IEnumerable<string> arguments)
+    {
+        var result = new StringBuilder();
+        foreach (var argument in arguments)
+        {
+            if (result.Length > 0) result.Append(' ');
+            result.Append('"');
+            int slashes = 0;
+            foreach (char c in argument)
+            {
+                if (c == '\\') { slashes++; continue; }
+                result.Append('\\', c == '"' ? slashes * 2 + 1 : slashes).Append(c);
+                slashes = 0;
+            }
+            result.Append('\\', slashes * 2).Append('"');
+        }
+        return result.ToString();
     }
 
     internal static async Task DeleteTemporaryFilesAsync(string directory)
@@ -98,5 +118,5 @@ internal sealed class Installer
     }
 
     public static bool IsExpectedFailure(Exception ex) => ex is IOException or UnauthorizedAccessException
-        or InvalidOperationException or ArgumentException or Win32Exception or SecurityException or XmlException;
+        or InvalidOperationException or ArgumentException or NotSupportedException or Win32Exception or SecurityException or XmlException;
 }

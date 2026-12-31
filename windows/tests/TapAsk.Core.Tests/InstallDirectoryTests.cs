@@ -16,7 +16,7 @@ public sealed class InstallDirectoryTests : IDisposable
         var target = Path.Combine(root, "应用", "My TapAsk");
         Assert.Equal(target, InstallDirectory.Validate(target, Local, Roaming, null));
         Directory.CreateDirectory(target);
-        Assert.Equal(target, InstallDirectory.Validate(target, Local, Roaming, null));
+        Assert.Equal(target, InstallDirectory.Validate(target + Path.DirectorySeparatorChar, Local, Roaming, null));
     }
 
     [Fact]
@@ -67,6 +67,12 @@ public sealed class InstallDirectoryTests : IDisposable
     {
         Assert.Throws<InvalidOperationException>(() => InstallDirectory.Validate("TapAsk", Local, Roaming, null));
         Assert.Throws<InvalidOperationException>(() => InstallDirectory.Validate(Path.GetPathRoot(root)!, Local, Roaming, null));
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Throws<InvalidOperationException>(() => InstallDirectory.Validate(@"C:TapAsk", Local, Roaming, null));
+            Assert.Throws<InvalidOperationException>(() => InstallDirectory.Validate(@"\TapAsk", Local, Roaming, null));
+            Assert.Throws<InvalidOperationException>(() => InstallDirectory.Validate(@"\\server\share\TapAsk", Local, Roaming, null));
+        }
     }
 
     [Fact]

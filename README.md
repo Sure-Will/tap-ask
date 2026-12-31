@@ -48,7 +48,7 @@ xattr -dr com.apple.quarantine /Applications/TapAsk.app
 
 ### Windows
 
-运行安装版，或者将便携版解压到固定位置，双击其中的 `TapAsk.exe`。两种版本都需要 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
+运行安装版可选择安装目录，更新时沿用原位置。使用便携版时，将它解压到固定位置，双击其中的 `TapAsk.exe`。两种版本都自带 .NET 10，无需另装 .NET，仍需 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 
 运行后，在任务栏右侧的系统托盘找到 TapAsk 图标。单击显示或收起浮窗，右键打开菜单；图标不在外面时，可以查看托盘的隐藏图标。
 
@@ -75,7 +75,7 @@ xattr -dr com.apple.quarantine /Applications/TapAsk.app
 
 调整服务商顺序后，点“保存”生效。点“取消”或点击面板外部可放弃修改。
 
-Mac 版获得辅助功能权限后，呼出浮窗时会尝试将光标放回当前页唯一可编辑的多行输入框。未授权时仍可正常呼出和使用网页，输入框焦点由网站管理。
+Mac 版呼出浮窗时会尝试把光标放回聊天输入框，无需开启“辅助功能”。TapAsk 只为这一步运行一次 JavaScript，不读取聊天内容或草稿。页面上没有合适的输入框、同时有多个候选框，或正在登录、查找时，TapAsk 不会抢走焦点。
 
 ## 常见问题
 

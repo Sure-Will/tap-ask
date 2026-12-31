@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using TapAsk.Setup;
 using Xunit;
 
@@ -104,6 +105,25 @@ public sealed class InstallFormTests
         Assert.Throws<ArgumentException>(() => SetupOptions.Parse(["--installto"]));
         Assert.Throws<ArgumentException>(() => SetupOptions.Parse(["--unknown"]));
     }
+
+    [Fact]
+    public void WindowsReceivesTheOriginalPathsAndForwardedArguments()
+    {
+        string[] expected = ["--installto", @"D:\应用 软件\TapAsk\", "--log", @"D:\日志\安装 1.txt",
+            "--", "", "--background", "a\"b", "one\\\"two", @"ends\\"];
+        var argv = CommandLineToArgvW("Setup.exe " + Installer.JoinArguments(expected), out int count);
+        Assert.NotEqual(IntPtr.Zero, argv);
+        try
+        {
+            Assert.Equal(expected.Length + 1, count);
+            for (int i = 0; i < expected.Length; i++)
+                Assert.Equal(expected[i], Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, (i + 1) * IntPtr.Size)));
+        }
+        finally { Marshal.FreeHGlobal(argv); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
 
     private static Task InvokeInstall(InstallForm form) =>
         (Task)typeof(InstallForm).GetMethod("InstallAsync", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(form, null)!;

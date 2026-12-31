@@ -80,7 +80,9 @@ cd windows
 
 推送 `v*` 标签时，GitHub Actions 会先核对标签与 `VERSION`，再打包并上传构建产物 `TapAsk-windows`，保留 14 天；也可以在 Actions 页面手动运行。CI 不创建或发布 Release。
 
-`pack.ps1` 先调用 Velopack 生成原生安装器，再将其嵌入自包含的 `TapAsk.Setup` 单文件前端，提供目录选择与旧网页数据暂存；更新包及清单保持 Velopack 原格式。安装前端使用现有 .NET/WinForms，无新增 NuGet 依赖。
+`pack.ps1` 先由 Velopack 打包自带 .NET 10 的主程序，再把原生安装器原样嵌入 `TapAsk.Setup.exe`。目录选择和旧数据迁移使用 [Windows 自带的 .NET Framework](https://learn.microsoft.com/zh-cn/dotnet/framework/install/on-windows-and-server)（`net462`），无需再带一份 .NET 10。脚本会检查外层增加的体积是否在 1 MiB 以内。便携版、更新包和清单仍由 Velopack 生成。
+
+Windows 构建同时编译安装前端的 `net462` 和 `net10.0-windows` 两个目标，后者供现有测试项目引用。前者直接编入 `TapAsk.Core` 的目录校验和数据迁移源码。开发机未安装 4.6.2 目标包时，使用系统自带的 Framework 程序集编译。
 
 `dotnet build` 会编译安装前端，正式安装 EXE 必须通过 `scripts/pack.ps1` 生成。安装器支持 `--installto <目录>` 和 `--silent`；静默模式不显示界面、不启动程序。已有安装沿用原目录；安装前须退出 TapAsk。安装升级、开机自启、真实账号迁移及整机关机仍需实机验收。
 

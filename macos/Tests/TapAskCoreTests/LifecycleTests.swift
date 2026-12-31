@@ -832,7 +832,7 @@ final class LifecycleTests: XCTestCase {
     @MainActor
     private func loadLocalSPA(_ session: ProviderSession, baseURL: URL, path: String,
                               file: StaticString = #filePath, line: UInt = #line) async throws {
-        // The fixture itself changes its history after loading; production never injects script.
+        // The fixture itself changes its history after loading.
         let destination = String(decoding: try JSONEncoder().encode(path), as: UTF8.self)
         session.webView.loadHTMLString("""
             <html><body>Local SPA fixture<script>

@@ -4,7 +4,7 @@ namespace TapAsk.Setup;
 
 internal sealed class InstallForm : Form
 {
-    private readonly TextBox directory = new() { Dock = DockStyle.Fill, AccessibleName = "安装目录" };
+    private readonly TextBox directory = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, AccessibleName = "安装目录" };
     private readonly Button browse = new() { Text = "浏览…", AutoSize = true };
     private readonly Button install = new() { Text = "安装", AutoSize = true };
     private readonly Button cancel = new() { Text = "取消", AutoSize = true, DialogResult = DialogResult.Cancel };
@@ -18,9 +18,12 @@ internal sealed class InstallForm : Form
 
     public InstallForm(string initialDirectory, bool alreadyInstalled, Func<string, Task> performInstall)
     {
+        SuspendLayout();
         this.performInstall = performInstall;
         Text = "安装 TapAsk";
-        AutoScaleMode = AutoScaleMode.Font;
+        Font = SystemFonts.MessageBoxFont;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         MinimumSize = new Size(580, 0);
@@ -60,12 +63,13 @@ internal sealed class InstallForm : Form
         cancel.Click += (_, _) => Close();
         browse.Click += (_, _) =>
         {
-            using var picker = new FolderBrowserDialog { Description = "选择 TapAsk 安装目录", UseDescriptionForTitle = true,
+            using var picker = new FolderBrowserDialog { Description = "选择 TapAsk 安装目录",
                 SelectedPath = directory.Text };
             if (picker.ShowDialog(this) == DialogResult.OK) directory.Text = picker.SelectedPath;
         };
         install.Click += async (_, _) => await InstallAsync();
         FormClosing += (_, e) => { if (busy) e.Cancel = true; };
+        ResumeLayout();
     }
 
     private async Task InstallAsync()

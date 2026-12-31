@@ -17,16 +17,20 @@ public static class InstallDirectory
 
     public static string Validate(string value, string localAppData, string roamingAppData, string? installedDirectory)
     {
-        if (string.IsNullOrWhiteSpace(value) || !Path.IsPathFullyQualified(value))
+        // A rooted Windows path can still be drive-relative (C:apps) or omit the drive (\apps).
+        bool windows = Path.DirectorySeparatorChar == '\\';
+        if (string.IsNullOrWhiteSpace(value) || !Path.IsPathRooted(value) ||
+            (windows && Path.GetPathRoot(value)!.Length < 3))
             throw new InvalidOperationException("请选择完整的本地安装路径。");
-        var path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+        var path = Path.GetFullPath(value);
         if (path.StartsWith(@"\\", StringComparison.Ordinal) || Directory.GetParent(path) is null ||
-            (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network))
+            (windows && new DriveInfo(Path.GetPathRoot(path)!).DriveType == DriveType.Network))
             throw new InvalidOperationException("请在本机磁盘上选择一个专用文件夹，不要选择磁盘根目录或网络目录。");
-        if (OperatingSystem.IsWindows())
+        path = TrimSeparators(path);
+        if (windows)
         {
             var device = new StringBuilder(32768);
-            if (QueryDosDevice(path[..2], device, device.Capacity) == 0)
+            if (QueryDosDevice(path.Substring(0, 2), device, device.Capacity) == 0)
                 throw new IOException("无法确认安装磁盘，请检查该磁盘是否可用。", new Win32Exception(Marshal.GetLastWin32Error()));
             if (device.ToString().StartsWith(@"\??\", StringComparison.Ordinal))
                 throw new InvalidOperationException("请选择磁盘上的实际目录，不要使用映射到文件夹的盘符。");
@@ -59,11 +63,12 @@ public static class InstallDirectory
         Same(path, Path.Combine(localAppData, "TapAsk")) && Directory.EnumerateFileSystemEntries(path).All(entry =>
             Directory.Exists(entry) && Path.GetFileName(entry) is "WebView2" or "logs");
 
+    private static string TrimSeparators(string path) => path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
     private static bool Same(string first, string second) => string.Equals(
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(first)),
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(second)), StringComparison.OrdinalIgnoreCase);
+        TrimSeparators(Path.GetFullPath(first)), TrimSeparators(Path.GetFullPath(second)), StringComparison.OrdinalIgnoreCase);
 
     private static bool Overlaps(string first, string second) => Same(first, second) ||
-        first.StartsWith(Path.TrimEndingDirectorySeparator(second) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-        second.StartsWith(Path.TrimEndingDirectorySeparator(first) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        first.StartsWith(TrimSeparators(second) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+        second.StartsWith(TrimSeparators(first) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 }

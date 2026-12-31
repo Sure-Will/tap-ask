@@ -1,13 +1,19 @@
-using System.Drawing.Imaging;
 using TapAsk.Core;
 
 namespace TapAsk;
 
-// WebView2 owns its child HWND, so a transparent edge receives native resize gestures.
-internal sealed class ResizeBorderForm(Form owner) : LayeredOverlayForm(owner)
+// WebView2 owns its child HWND. Only the four narrow hit areas need to sit above it.
+internal sealed class ResizeBorderForm : LayeredOverlayForm
 {
-    private Size lastSize;
-    private int lastBorder;
+    private readonly FrameHit edge;
+
+    public ResizeBorderForm(Form owner, FrameHit edge) : base(owner)
+    {
+        this.edge = edge;
+        BackColor = Color.Black;
+        // Zero opacity passes mouse events through to WebView2.
+        Opacity = 1.0 / 255;
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -31,35 +37,26 @@ internal sealed class ResizeBorderForm(Form owner) : LayeredOverlayForm(owner)
 
     public override void UpdatePosition()
     {
-        if (!IsHandleCreated || !Panel.Visible || Panel.ClientSize.Width <= 0 || Panel.ClientSize.Height <= 0) return;
-        int width = Panel.ClientSize.Width, height = Panel.ClientSize.Height, border = Border;
-        var position = Panel.PointToScreen(Point.Empty);
-        if (lastSize == Panel.ClientSize && lastBorder == border)
+        if (!IsHandleCreated || !Panel.Visible) return;
+        var frame = Panel.RectangleToScreen(Panel.ClientRectangle);
+        int border = Border;
+        if (frame.Width <= 2 * border || frame.Height <= 2 * border) return;
+        // The horizontal strips include the corners. The vertical strips fit between them.
+        Bounds = edge switch
         {
-            MoveOverlay(position);
-            return;
-        }
-        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-        using (var graphics = Graphics.FromImage(bitmap))
-        using (var edge = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
-        {
-            graphics.Clear(Color.Transparent);
-            graphics.FillRectangle(edge, 0, 0, width, border);
-            graphics.FillRectangle(edge, 0, height - border, width, border);
-            graphics.FillRectangle(edge, 0, border, border, height - 2 * border);
-            graphics.FillRectangle(edge, width - border, border, border, height - 2 * border);
-        }
-        SetBitmap(bitmap, position);
-        lastSize = Panel.ClientSize;
-        lastBorder = border;
-    }
-
-    protected override void OnHandleDestroyed(EventArgs e)
-    {
-        lastSize = Size.Empty;
-        base.OnHandleDestroyed(e);
+            FrameHit.Top => new Rectangle(frame.Left, frame.Top, frame.Width, border),
+            FrameHit.Bottom => new Rectangle(frame.Left, frame.Bottom - border, frame.Width, border),
+            FrameHit.Left => new Rectangle(frame.Left, frame.Top + border, border, frame.Height - 2 * border),
+            FrameHit.Right => new Rectangle(frame.Right - border, frame.Top + border, border, frame.Height - 2 * border),
+            _ => throw new InvalidOperationException("Expected a window edge.")
+        };
     }
 
     private int Border => Math.Max(1, (int)Math.Round(6 * Panel.DeviceDpi / 96.0));
-    private FrameHit Hit(Point point) => WindowFrameHitTest.At(Panel.ClientSize.Width, Panel.ClientSize.Height, point.X, point.Y, Border);
+
+    private FrameHit Hit(Point point)
+    {
+        var local = Panel.PointToClient(PointToScreen(point));
+        return WindowFrameHitTest.At(Panel.ClientSize.Width, Panel.ClientSize.Height, local.X, local.Y, Border);
+    }
 }

@@ -10,7 +10,7 @@ namespace TapAsk;
 internal sealed class MainForm : Form
 {
     private const int WmHotkey = 0x0312, WsExToolWindow = 0x80;
-    private const int WmNcCalcSize = 0x0083, WmNcHitTest = 0x0084, WmNcLButtonDown = 0x00A1;
+    private const int WmNcCalcSize = 0x0083, WmNcHitTest = 0x0084, WmNcLButtonDown = 0x00A1, WmEnterSizeMove = 0x0231;
     private const int WmQueryEndSession = 0x0011, WmEndSession = 0x0016;
     private const string CheckUpdateKey = "check-update", InstallUpdateKey = "install-update";
     private readonly NotifyIcon tray;
@@ -40,14 +40,16 @@ internal sealed class MainForm : Form
     private SettingsPopup? settingsPopup;
     private GlobalShortcut shortcut;
     private int hotkeyId = 1;
-    private DragHandleForm? dragHandle;
-    private ResizeBorderForm? resizeBorder;
+    private LayeredOverlayForm[] frameOverlays = [];
     private InfoOverlayForm? originOverlay, noticeOverlay, loadingOverlay;
     private bool hotkeyRegistered, quitting;
     private bool sessionEnding, browserRecoveryPending;
     private bool installUpdateOnExit, startHiddenAfterUpdate;
     private bool suppressInitialShow;
     private bool expanded;
+    private Task browserFrame = Task.CompletedTask;
+    private ResizePreviewForm? idleSurface, preparedResize, transition, sizingViewport;
+    private bool previewClaimed;
     private bool suppressPopupFocus;
     private bool environmentStarted;
     private IntPtr previousForeground;
@@ -59,6 +61,7 @@ internal sealed class MainForm : Form
         updater = new AppUpdater(settings);
         updater.StateChanged += OnUpdateStateChanged;
         Text = "TapAsk";
+        BackColor = pageHost.BackColor;
         ClientSize = new Size(480, 720);
         MinimumSize = new Size(360, 480);
         StartPosition = FormStartPosition.CenterScreen;
@@ -89,35 +92,48 @@ internal sealed class MainForm : Form
         Shown += (_, _) => PlaceOnCursorScreen();
         Shown += (_, _) =>
         {
-            resizeBorder = new ResizeBorderForm(this); resizeBorder.Show(this); resizeBorder.UpdatePosition();
-            dragHandle = new DragHandleForm(this);
+            var dragHandle = new DragHandleForm(this);
+            dragHandle.PressStarted += PrepareResize;
             dragHandle.ToggleExpansionRequested += ToggleExpansion;
-            dragHandle.Show(this); dragHandle.UpdatePosition();
+            frameOverlays = [
+                new ResizeBorderForm(this, FrameHit.Top), new ResizeBorderForm(this, FrameHit.Bottom),
+                new ResizeBorderForm(this, FrameHit.Left), new ResizeBorderForm(this, FrameHit.Right),
+                dragHandle
+            ];
+            foreach (var overlay in frameOverlays) { overlay.Show(this); overlay.UpdatePosition(); }
             originOverlay = new InfoOverlayForm(this); originOverlay.InitializeOverlay();
             noticeOverlay = new InfoOverlayForm(this); noticeOverlay.InitializeOverlay();
             loadingOverlay = new InfoOverlayForm(this, centered: true, retry: () => ActiveSession?.Reload()); loadingOverlay.InitializeOverlay();
             RefreshInfoOverlays();
         };
-        Move += (_, _) => UpdateOverlays();
-        Resize += (_, _) => UpdateOverlays();
+        Deactivate += (_, _) => CancelResize();
+        Move += (_, _) =>
+        {
+            CancelResize();
+            // A size change delivers Move before Resize. Position the overlays once.
+            if (sizingViewport is null && pageHost.Size == ClientSize) UpdateOverlays();
+        };
+        Resize += (_, _) => { CancelResize(); if (sizingViewport is null) UpdateOverlays(); };
         DpiChanged += (_, _) =>
         {
+            CancelResize();
             UpdateOverlays();
             // WinForms applies the suggested DPI-scaled bounds after this event.
             if (expanded) BeginInvoke(() =>
             {
-                if (expanded && Visible && !Stopping) PlaceOnScreen(Screen.FromControl(this));
+                if (expanded && Visible && !Stopping) Bounds = PreparePanelBounds(Screen.FromControl(this), expanded);
             });
         };
         VisibleChanged += (_, _) =>
         {
             if (Stopping) return;
+            if (!Visible) CancelResize();
             foreach (var session in sessions.Values) session.SetMemoryTarget(Visible);
             loginPopup?.SetMemoryTarget(Visible);
             RefreshInfoOverlays();
-            if (dragHandle is null) return;
-            if (Visible) { resizeBorder?.Show(this); dragHandle.Show(this); UpdateOverlays(); }
-            else { resizeBorder?.Hide(); dragHandle.Hide(); }
+            foreach (var overlay in frameOverlays)
+                if (Visible) overlay.Show(this); else overlay.Hide();
+            if (Visible) UpdateOverlays();
         };
         ResizeEnd += (_, _) => SaveFrame();
         maintenanceTimer.Tick += (_, _) =>
@@ -186,6 +202,7 @@ internal sealed class MainForm : Form
 
     protected override void WndProc(ref Message message)
     {
+        if (message.Msg == WmEnterSizeMove) CancelResize();
         if (message.Msg == WmQueryEndSession)
         {
             sessionEnding = true;
@@ -310,6 +327,7 @@ internal sealed class MainForm : Form
             quitting = true;
             updater.Stop();
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            CancelResize();
             maintenanceTimer.Dispose();
             noticeTimer.Dispose();
             updateTimer.Dispose();
@@ -318,7 +336,7 @@ internal sealed class MainForm : Form
             foreach (var session in sessions.Values) session.Dispose();
             sessions.Clear();
             settingsPopup?.Dispose();
-            resizeBorder?.Dispose(); dragHandle?.Dispose();
+            foreach (var overlay in frameOverlays) overlay.Dispose();
             originOverlay?.Dispose(); noticeOverlay?.Dispose(); loadingOverlay?.Dispose();
             tray.Visible = false; menu.Dispose(); tray.Dispose(); trayIcon.Dispose();
         }
@@ -608,6 +626,7 @@ internal sealed class MainForm : Form
         if (Stopping) return;
         UpdateMaintenanceTimer();
         if (session.Provider.Id != provider.Id) return;
+        CancelResize();
         if (session.NeedsRecreate)
         {
             loadMessage.Text = "正在恢复网页…";
@@ -843,8 +862,10 @@ internal sealed class MainForm : Form
     private void UpdateOverlays()
     {
         if (Stopping) return;
-        resizeBorder?.UpdatePosition(); dragHandle?.UpdatePosition();
-        originOverlay?.UpdatePosition(); noticeOverlay?.UpdatePosition(); loadingOverlay?.UpdatePosition();
+        foreach (var overlay in frameOverlays) overlay.UpdatePosition();
+        if (originOverlay?.Visible == true) originOverlay.UpdatePosition();
+        if (noticeOverlay?.Visible == true) noticeOverlay.UpdatePosition();
+        if (loadingOverlay?.Visible == true) loadingOverlay.UpdatePosition();
     }
 
     private void RefreshInfoOverlays()
@@ -879,36 +900,183 @@ internal sealed class MainForm : Form
     }
     private void ExitApp() { if (sessionEnding) return; quitting = true; Close(); }
 
-    private void ToggleExpansion()
+    private bool HasVisiblePage => ActiveSession is { HasPage: true, View.Visible: true };
+
+    private async void PrepareRestoreSurface()
     {
+        // Let the enlarged panel reach the desktop before allocating its cover.
+        // A press can claim the managed form while this wait is outstanding.
+        var surface = idleSurface = new ResizePreviewForm(this);
+        int result = await Task.Run(DwmFlush);
+        if (idleSurface != surface) return;
+        if (result >= 0 && surface.TryReserve()) return;
+        idleSurface = null;
+        surface.Dispose();
+        NavigationLog.Write(provider.Id, "panel-resize", null, "reserve-unavailable");
+    }
+
+    private async void PrepareResize(Task released)
+    {
+        if (Stopping || !HasVisiblePage || WindowState != FormWindowState.Normal) return;
+        // A double-click has already claimed this frame and is waiting for it.
+        if (previewClaimed) return;
+        var surface = idleSurface;
+        idleSurface = null;
+        CancelResize();
+        // Keep native window creation out of the interval between clicks.
+        // Even starting a WinForms timer here can delay the second press.
+        var expiry = Task.Delay(SystemInformation.DoubleClickTime);
+        var frame = preparedResize = surface ?? new ResizePreviewForm(this);
+        frame.Prepare(ActiveSession!.View, released);
+        await expiry;
+        if (preparedResize == frame && !previewClaimed) CancelResize();
+    }
+
+    private ResizePreviewForm? TakePreview()
+    {
+        if (preparedResize is not { } frame) return null;
+        previewClaimed = false;
+        preparedResize = null;
+        return frame;
+    }
+
+    private void CancelResize()
+    {
+        idleSurface?.Dispose();
+        idleSurface = null;
+        TakePreview()?.CancelPreparation();
+        if (transition is not { } cover) return;
+        transition = null;
+        // The browser is already at the target size, but the panel hasn't moved.
+        pageHost.Size = ClientSize;
+        ResumeViewport(cover);
+        cover.Dispose();
+        UpdateOverlays();
+    }
+
+    private async void ToggleExpansion()
+    {
+        if (transition is not null || idleSurface is not null) CancelResize();
+        if (preparedResize is { } frame)
+        {
+            // Accept the native double-click now, even if the first click's frame
+            // is still drawing. A move, hide or session change can invalidate it.
+            previewClaimed = true;
+            await frame.Ready;
+            if (preparedResize != frame) return;
+        }
+
         var screen = Screen.FromControl(this);
         // A drag to the top edge can also put Windows into its own maximized state.
-        WindowState = FormWindowState.Normal;
+        if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
         SaveFrame();
-        expanded = !expanded;
-        PlaceOnScreen(screen);
+        bool expand = !expanded;
+        var target = PreparePanelBounds(screen, expand);
+        if (!HasVisiblePage || target.Size == ClientSize)
+        {
+            CancelResize();
+            expanded = expand;
+            Bounds = target;
+            return;
+        }
+
+        using var preview = TakePreview() ?? ResizePreviewForm.CaptureCurrent(this);
+        // Keep the real panel in place until its new content is ready. Even
+        // a fully opaque layered window can miss its first desktop present.
+        sizingViewport = preview;
+        SuspendLayout();
+        try
+        {
+            bool retained = preview.TryReveal();
+            pageHost.Size = target.Size;
+            if (!retained)
+            {
+                NavigationLog.Write(provider.Id, "panel-resize", null, "frame-unavailable");
+                if (expand) FlushComposition(); // Never wait with a shrinking page exposed.
+                expanded = expand;
+                Bounds = target;
+                return;
+            }
+
+            if (expand) pageHost.Refresh();
+            transition = preview;
+            await WaitForFrameAsync(preview);
+            if (transition != preview) return;
+            transition = null;
+            expanded = expand;
+            if (!preview.TryApplyBounds(target, frameOverlays.OfType<DragHandleForm>().Single()))
+            {
+                NavigationLog.Write(provider.Id, "panel-resize", null, "batch-failed");
+                Bounds = target;
+            }
+        }
+        finally
+        {
+            ResumeViewport(preview);
+            if (!preview.IsDisposed)
+            {
+                UpdateOverlays();
+                if (expand && expanded && !Stopping && Visible && HasVisiblePage) PrepareRestoreSurface();
+            }
+        }
+    }
+
+    private void ResumeViewport(ResizePreviewForm preview)
+    {
+        if (sizingViewport != preview) return;
+        sizingViewport = null;
+        ResumeLayout();
+    }
+
+    private async Task WaitForFrameAsync(ResizePreviewForm preview)
+    {
+        // A cancelled check can still be stopping on this WebView. Keep its
+        // cleanup from cancelling the next resize's frame request.
+        await browserFrame;
+        if (transition != preview) return;
+        var ready = WebViewFrame.WaitAsync(ActiveSession!.View.CoreWebView2, preview, pageHost.Size);
+        browserFrame = ready;
+        if (expanded) pageHost.Refresh();
+
+        bool rendered = await ready;
+        if (transition != preview) return;
+        if (!rendered) NavigationLog.Write(provider.Id, "panel-resize", null, "render-unavailable");
+
+        // WebView2 can still display the previous buffer for a composition
+        // after the new frame arrives. Earlier flushes cannot count toward these.
+        int passes = rendered ? 2 : 4;
+        for (int i = 0; i < passes; i++)
+        {
+            // On restore, submit immediately while the browser frame is fresh.
+            // Yield to input between every pair of compositor waits.
+            if (i != 0 || !expanded) await preview.NextPaintAsync();
+            if (transition != preview || !FlushComposition()) break;
+        }
+    }
+
+    private bool FlushComposition()
+    {
+        if (DwmFlush() >= 0) return true;
+        NavigationLog.Write(provider.Id, "panel-resize", null, "flush-failed");
+        return false;
     }
 
     private void PlaceOnCursorScreen()
     {
         WindowState = FormWindowState.Normal;
-        PlaceOnScreen(Screen.FromPoint(Cursor.Position));
+        Bounds = PreparePanelBounds(Screen.FromPoint(Cursor.Position), expanded);
     }
 
-    private void PlaceOnScreen(Screen screen)
+    private Rectangle PreparePanelBounds(Screen screen, bool expand)
     {
         var work = ToPanelRect(screen.WorkingArea);
         MinimumSize = new Size(Math.Min((int)Math.Round(360 * DeviceDpi / 96.0), work.Width),
             Math.Min((int)Math.Round(480 * DeviceDpi / 96.0), work.Height));
-        if (expanded)
-        {
-            Bounds = screen.WorkingArea;
-            return;
-        }
+        if (expand) return screen.WorkingArea;
         var preferred = settings.GetPanelFrame() ?? ToPanelRect(Bounds);
         var result = PanelPlacement.Place(preferred, ToPanelRect(screen.Bounds), work,
             Math.Min(MinimumSize.Width, work.Width), Math.Min(MinimumSize.Height, work.Height));
-        Bounds = new Rectangle(result.X, result.Y, result.Width, result.Height);
+        return new Rectangle(result.X, result.Y, result.Width, result.Height);
     }
 
     private void SaveFrame()
@@ -923,5 +1091,6 @@ internal sealed class MainForm : Form
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 }

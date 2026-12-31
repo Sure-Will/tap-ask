@@ -25,6 +25,7 @@ public class ComposerFocusTests(ITestOutputHelper output)
     [InlineData("loading")]
     [InlineData("environment-ready")]
     [InlineData("rapid")]
+    [InlineData("expand-restore")]
     [InlineData("ambiguous")]
     [InlineData("login-fields")]
     [InlineData("hidden")]
@@ -118,13 +119,20 @@ public class ComposerFocusTests(ITestOutputHelper output)
                             for (int i = 0; i < 5; i++) { Hotkey(owner); other.Activate(); Hotkey(owner); }
                         await FocusCompletion(session).WaitAsync(TimeSpan.FromSeconds(6));
 
-                        if (scenario is "textarea" or "rich" or "rich-empty" or "rich-attribute" or "filtered" or "loading" or "rapid" or "environment-ready")
+                        if (scenario is "textarea" or "rich" or "rich-empty" or "rich-attribute" or "filtered" or "loading" or "rapid" or "environment-ready" or "expand-restore")
                         {
                             Assert.NotEqual(0, await Node(core, "#composer:focus"));
                             Assert.Equal(owner.Handle, GetForegroundWindow());
                             Assert.True(session.View.ContainsFocus, "The WebView must own native keyboard focus before typing.");
                             await SendText(core, "首字A");
                             await AssertText(core, "首字A");
+                            if (scenario == "expand-restore")
+                            {
+                                await CheckViewportResize(owner, session.View);
+                                Assert.True(session.View.ContainsFocus);
+                                Assert.NotEqual(0, await Node(core, "#composer:focus"));
+                                await AssertText(core, "首字A");
+                            }
                             await Focus(core, "#sidebar");
                             Hotkey(owner); other.Activate(); Hotkey(owner);
                             await FocusCompletion(session).WaitAsync(TimeSpan.FromSeconds(6));
@@ -175,6 +183,186 @@ public class ComposerFocusTests(ITestOutputHelper output)
         Assert.True(thread.Join(TimeSpan.FromSeconds(75)), "Native composer-focus check did not complete.");
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
         Directory.Delete(folder, recursive: true);
+    }
+
+    // Complete the native caption move without driving the desktop mouse.
+    private sealed class StationaryClick(MainForm owner) : NativeWindow
+    {
+        public ResizePreviewForm? AtPress { get; private set; }
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x00A1 && message.WParam == 2) // WM_NCLBUTTONDOWN, HTCAPTION
+            {
+                AtPress = owner.OwnedForms.OfType<ResizePreviewForm>().SingleOrDefault();
+                return;
+            }
+            base.WndProc(ref message);
+        }
+    }
+
+    private static async Task CheckViewportResize(MainForm owner, WebView2 view)
+    {
+        var work = Screen.FromControl(owner).WorkingArea;
+        // Separate the two hit areas even on a screen just taller than the default panel.
+        owner.Bounds = new Rectangle(work.Right - owner.MinimumSize.Width, work.Bottom - owner.MinimumSize.Height,
+            owner.MinimumSize.Width, owner.MinimumSize.Height);
+        var normal = owner.ClientSize;
+        var expanded = work.Size;
+        var handle = Assert.Single(owner.OwnedForms.OfType<DragHandleForm>());
+        void DoubleClick()
+        {
+            SendMessage(handle.Handle, 0x0203, 1, 0); // WM_LBUTTONDBLCLK
+            SendMessage(handle.Handle, 0x0202, 0, 0); // WM_LBUTTONUP
+        }
+        ResizePreviewForm FirstClick()
+        {
+            var click = new StationaryClick(owner);
+            click.AssignHandle(owner.Handle);
+            try
+            {
+                SendMessage(handle.Handle, 0x0201, 1, 0); // WM_LBUTTONDOWN
+                SendMessage(handle.Handle, 0x0202, 0, 0); // WM_LBUTTONUP
+            }
+            finally { click.ReleaseHandle(); }
+            var prepared = Assert.Single(owner.OwnedForms.OfType<ResizePreviewForm>());
+            Assert.Same(click.AtPress, prepared);
+            return prepared;
+        }
+        bool HandleAtTop() => WindowFromPoint(owner.PointToScreen(
+            new Point(owner.ClientSize.Width / 2, 12 * owner.DeviceDpi / 96))) == handle.Handle;
+        bool movedTogether = true;
+        void DuringMove(object? sender, EventArgs args) => movedTogether &= HandleAtTop();
+
+        // Preparing an enlargement must leave the small page fully interactive.
+        var abandoned = FirstClick();
+        await abandoned.Ready.WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.False(abandoned.IsHandleCreated);
+        Assert.False(abandoned.Visible);
+        Assert.True(view.ContainsFocus);
+        Assert.Equal(normal, view.Size);
+        Assert.Equal(normal, owner.ClientSize);
+
+        // Cancel while the browser is already large but the panel has not moved.
+        DoubleClick();
+        Assert.Same(abandoned, Assert.Single(owner.OwnedForms.OfType<ResizePreviewForm>()));
+        Assert.True(abandoned.Visible);
+        Assert.Equal(owner.RectangleToScreen(owner.ClientRectangle), abandoned.Bounds);
+        Assert.Equal(normal, owner.ClientSize);
+        Assert.Equal(expanded, view.Size);
+        owner.Left--;
+        Assert.True(abandoned.IsDisposed);
+        Assert.Equal(normal, view.Size);
+        owner.Left++;
+
+        var sizes = new List<(Size Window, Size Host, Size View)>();
+        void DuringResize(object? sender, EventArgs args) => sizes.Add((owner.ClientSize, view.Parent!.ClientSize, view.Size));
+        view.Resize += DuringResize;
+        owner.Move += DuringMove;
+        DoubleClick();
+        var enlarged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.Single(owner.OwnedForms.OfType<ResizePreviewForm>()).Disposed += (_, _) => enlarged.TrySetResult();
+        await enlarged.Task.WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.Equal(expanded, owner.ClientSize);
+        Assert.Equal(expanded, view.Size);
+
+        // Allocate the restore window outside the double-click interval. Its
+        // transparent surface must leave the browser and bar interactive.
+        var idle = Assert.Single(owner.OwnedForms.OfType<ResizePreviewForm>());
+        if (!idle.Visible)
+        {
+            var shown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            idle.Shown += (_, _) => shown.TrySetResult();
+            await shown.Task.WaitAsync(TimeSpan.FromSeconds(6));
+        }
+        var reserved = idle.Handle;
+        var center = owner.PointToScreen(new Point(expanded.Width / 2, expanded.Height / 2));
+        void CheckTransparent()
+        {
+            Assert.True(GetLayeredWindowAttributes(reserved, out _, out byte opacity, out uint flags));
+            Assert.Equal(2u, flags & 2u);
+            Assert.Equal(0, opacity);
+            Assert.NotEqual(reserved, WindowFromPoint(center));
+            Assert.True(HandleAtTop());
+            Assert.True(view.ContainsFocus);
+        }
+        CheckTransparent();
+
+        // Send the second press before the UI can process the prepared frame.
+        // Moving the panel while it is still being drawn must cancel this restore.
+        var cancelled = FirstClick();
+        Assert.Same(idle, cancelled);
+        Assert.Equal(reserved, cancelled.Handle);
+        CheckTransparent();
+        DoubleClick();
+        Assert.Equal(expanded, owner.ClientSize);
+        owner.Left++;
+        Assert.Null(cancelled.Owner);
+        Assert.DoesNotContain(cancelled, owner.OwnedForms);
+        Assert.False(cancelled.Visible);
+        await cancelled.Ready.WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.True(cancelled.IsDisposed);
+        Assert.False(cancelled.IsHandleCreated);
+        owner.Left--;
+        owner.Move -= DuringMove;
+        Assert.True(movedTogether, "The drag handle lagged behind the moving panel.");
+
+        var frame = owner.RectangleToScreen(owner.ClientRectangle);
+        var page = new Point(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2);
+        var oldHandle = handle.PointToScreen(new Point(handle.Width / 2, handle.Height / 2));
+
+        // A stationary press can finish preparing the surface, but it must not
+        // cover the page, steal focus or change either viewport before a double-click.
+        var prepared = FirstClick();
+        Assert.False(prepared.Visible);
+        await prepared.Ready.WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.False(prepared.IsHandleCreated);
+        Assert.False(prepared.Visible);
+        Assert.Equal(expanded, owner.ClientSize);
+        Assert.Equal(expanded, view.Size);
+        Assert.True(view.ContainsFocus);
+        Form? retained = null;
+        bool handleOnTop = false;
+        var coveredWhileResizing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void DuringRestore(object? sender, EventArgs args)
+        {
+            // The browser has shrunk but the desktop must still show the full former frame.
+            var surface = Control.FromHandle(WindowFromPoint(page)) as Form;
+            if (surface?.Owner == owner && surface.Bounds == frame) retained = surface;
+            handleOnTop = WindowFromPoint(oldHandle) == handle.Handle;
+            // Outside the resize callback, Windows must still dispatch work.
+            // Retain the original panel and bar until one top-level batch can
+            // switch them together with the newly sized browser surface.
+            owner.BeginInvoke(() => coveredWhileResizing.TrySetResult(
+                owner.ClientSize == expanded && view.Size == normal && prepared.Visible &&
+                WindowFromPoint(page) == prepared.Handle && WindowFromPoint(oldHandle) == handle.Handle));
+        }
+        prepared.Disposed += (_, _) => restored.TrySetResult();
+        owner.Move += DuringMove;
+        view.Resize += DuringRestore;
+        DoubleClick();
+        Assert.True(await coveredWhileResizing.Task.WaitAsync(TimeSpan.FromSeconds(6)),
+            "The retained frame and its bar must stay in place while the browser shrinks.");
+        if (prepared.Region is { } mask)
+        {
+            // At 45 degrees the rounded Windows frame is still visible at
+            // this point. The overlay must leave the corner to the panel.
+            float inset = 2.5f * owner.DeviceDpi / 96;
+            Assert.False(mask.IsVisible(inset, inset));
+            Assert.True(mask.IsVisible(frame.Width / 2, frame.Height / 2));
+        }
+        await restored.Task.WaitAsync(TimeSpan.FromSeconds(6));
+        owner.Move -= DuringMove;
+        Assert.True(movedTogether, "The drag handle lagged behind the restored window.");
+        view.Resize -= DuringRestore;
+        view.Resize -= DuringResize;
+        Assert.Equal(normal, view.Size);
+        Assert.Same(prepared, retained);
+        Assert.True(handleOnTop, "The old bar must stay above the preview until the browser is ready.");
+        Assert.True(prepared.IsDisposed);
+        Assert.True(HandleAtTop());
+        Assert.Equal([(normal, expanded, expanded), (expanded, normal, normal)], sizes);
     }
 
     private static string Html(string scenario)
@@ -270,4 +458,7 @@ public class ComposerFocusTests(ITestOutputHelper output)
     }
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr handle, uint message, IntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] private static extern bool GetLayeredWindowAttributes(IntPtr window,
+        out uint key, out byte alpha, out uint flags);
 }

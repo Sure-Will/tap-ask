@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- The test suite references the .NET 10 target. Ship only the Windows inbox target. -->
+    <TargetFrameworks>net10.0-windows</TargetFrameworks>
+    <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">net10.0-windows;net462</TargetFrameworks>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -9,12 +11,23 @@
     <Product>TapAsk 安装程序</Product>
     <AssemblyTitle>TapAsk 安装程序</AssemblyTitle>
   </PropertyGroup>
-  <ItemGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net462'">
+    <LangVersion>14</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+    <!-- The .NET SDK alone is sufficient on machines without a separate targeting pack. -->
+    <FrameworkPathOverride Condition="!Exists('$(MSBuildProgramFiles32)\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.6.2\mscorlib.dll')">$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319</FrameworkPathOverride>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
     <ProjectReference Include="../TapAsk.Core/TapAsk.Core.csproj" />
     <InternalsVisibleTo Include="TapAsk.Icon.Tests" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net462'">
+    <!-- Compile the same install/data policies into the EXE so it needs no sidecar DLLs. -->
+    <Compile Include="../TapAsk.Core/InstallDirectory.cs;../TapAsk.Core/InstallationLayout.cs;../TapAsk.Core/WebViewDataStorage.cs" />
     <EmbeddedResource Include="$(SetupPayload)" LogicalName="TapAsk.Setup.Payload.exe" Condition="'$(SetupPayload)' != ''" />
   </ItemGroup>
   <Target Name="RequireSetupPayload" BeforeTargets="Publish">
-    <Error Condition="'$(SetupPayload)' == '' or !Exists('$(SetupPayload)')" Text="Publish the setup using windows/scripts/pack.ps1 so the Velopack payload is embedded." />
+    <Error Condition="'$(TargetFramework)' != 'net462' or !Exists('$(SetupPayload)')" Text="Publish the setup using windows/scripts/pack.ps1 so the Velopack payload is embedded." />
   </Target>
 </Project>

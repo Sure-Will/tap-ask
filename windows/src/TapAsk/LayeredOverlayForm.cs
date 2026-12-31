@@ -60,6 +60,18 @@ internal abstract class LayeredOverlayForm : Form
         }
     }
 
+    // Present the completed pixels in one operation, without a translucent first paint.
+    protected bool TrySetOpaqueSurface(IntPtr sourceDc)
+    {
+        const int ulwOpaque = 4;
+        var destination = new NativePoint(Left, Top);
+        var source = new NativePoint(0, 0);
+        var size = new NativeSize(Width, Height);
+        var blend = default(BlendFunction);
+        return UpdateLayeredWindow(Handle, IntPtr.Zero, ref destination, ref size, sourceDc, ref source,
+            0, ref blend, ulwOpaque);
+    }
+
     protected void MoveOverlay(Point position) =>
         SetWindowPos(Handle, IntPtr.Zero, position.X, position.Y, 0, 0, 0x0001 | 0x0004 | 0x0010);
 
@@ -71,7 +83,7 @@ internal abstract class LayeredOverlayForm : Form
     }
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] protected static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr window);
     [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr window, IntPtr dc);

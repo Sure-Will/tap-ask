@@ -26,8 +26,8 @@ if ($builtVersion -ne $Version) { throw "App version '$builtVersion' does not ma
     --mainExe TapAsk.exe --runtime win-x64 --channel win --icon (Join-Path $windowsRoot 'src/TapAsk/Resources/TapAsk.ico') --outputDir $releases
 if ($LASTEXITCODE -ne 0) { throw "vpk pack failed with exit code $LASTEXITCODE" }
 
-# Wrap the unchanged Velopack installer with the native directory picker. Updates
-# continue to consume the original full package and release feed.
+# Only the app needs its own .NET 10 runtime. The directory picker uses the
+# .NET Framework included with Windows and embeds the unchanged Velopack EXE.
 $setupProject = Join-Path $windowsRoot 'src/TapAsk.Setup/TapAsk.Setup.csproj'
 $setupDirectory = Join-Path $windowsRoot 'build/setup'
 $payloadDirectory = Join-Path $windowsRoot 'build/setup-payload'
@@ -36,12 +36,14 @@ $payload = Join-Path $payloadDirectory 'Setup.exe'
 Copy-Item -LiteralPath (Join-Path $releases 'TapAsk-win-Setup.exe') -Destination $payload -Force
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 $dotnet = if ($dotnetCommand) { $dotnetCommand.Source } else { Join-Path $repoRoot 'private/dotnet/dotnet.exe' }
-& $dotnet publish $setupProject --configuration Release --runtime win-x64 --self-contained true --output $setupDirectory `
+& $dotnet publish $setupProject --configuration Release --framework net462 --output $setupDirectory `
     "-p:Version=$Version" '-p:IncludeSourceRevisionInInformationalVersion=false' "-p:SetupPayload=$payload" `
-    '-p:PublishSingleFile=true' '-p:IncludeNativeLibrariesForSelfExtract=true' '-p:EnableCompressionInSingleFile=true' `
     '-p:DebugType=None' '-p:DebugSymbols=false'
 if ($LASTEXITCODE -ne 0) { throw "Setup publish failed with exit code $LASTEXITCODE" }
-Copy-Item -LiteralPath (Join-Path $setupDirectory 'TapAsk.Setup.exe') -Destination (Join-Path $releases 'TapAsk-win-Setup.exe') -Force
+$frontend = Get-Item -LiteralPath (Join-Path $setupDirectory 'TapAsk.Setup.exe')
+$overhead = $frontend.Length - (Get-Item -LiteralPath $payload).Length
+if ($overhead -le 0 -or $overhead -gt 1MB) { throw "Unexpected setup wrapper size: $overhead bytes. Check the embedded payload and runtime." }
+Copy-Item -LiteralPath $frontend.FullName -Destination (Join-Path $releases 'TapAsk-win-Setup.exe') -Force
 $checksums = foreach ($name in 'TapAsk-win-Setup.exe', 'TapAsk-win-Portable.zip', "TapAsk-$Version-full.nupkg") {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $releases $name)).Hash.ToLowerInvariant()
     "$hash  $name`n"

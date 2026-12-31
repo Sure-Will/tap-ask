@@ -56,8 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var statusItem: NSStatusItem?
     private var presentedStatus: StatusPresentation?
     private var hotKeyStartedAt: UInt64?
-    private var needsWebFocus = false
-    private var composerFocusTask: Task<Void, Never>?
+    private enum FocusTarget { case webView, composer }
+    private var focusOnActivation: FocusTarget?
+    private let applicationFocus: () -> (active: Bool, keyWindow: NSWindow?)
     #if DEBUG
     private var soakTask: Task<Void, Never>?
     #endif
@@ -65,18 +66,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     init(catalog: ProviderCatalog? = nil, defaults: UserDefaults = .standard,
          updater: (any AppUpdating)? = nil,
          websiteDataStore: WKWebsiteDataStore = .default(),
-         retentionNow: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }) {
+         retentionNow: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now },
+         applicationFocus: @escaping () -> (active: Bool, keyWindow: NSWindow?) = {
+             (NSApp.isActive && !NSApp.isHidden, NSApp.keyWindow)
+         }) {
         self.catalog = catalog
         self.defaults = defaults
         self.updater = updater
         self.websiteDataStore = websiteDataStore
         self.retentionNow = retentionNow
+        self.applicationFocus = applicationFocus
         super.init()
     }
 
     deinit {
         backgroundPageReleaseTask?.cancel()
-        composerFocusTask?.cancel()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -138,16 +142,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if panel != nil { presentPanel() }
+        guard let panel else { return false }
+        if panel.isVisible, !sender.isHidden {
+            // macOS can deliver reopen just after activation. Raise the existing
+            // window without cancelling or repeating its original focus request.
+            sender.activate()
+            focusChatWindow(.webView)
+        } else {
+            presentPanel()
+        }
         return false
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         // Activation can complete after the hotkey callback returns.
-        if needsWebFocus, panel?.isVisible == true {
-            focusChatWindow()
-            needsWebFocus = false
-        }
+        guard let target = focusOnActivation else { return }
+        focusOnActivation = nil
+        if panel?.isVisible == true { focusChatWindow(target) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -180,29 +191,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if currentSession == nil, let currentProvider { switchProvider(to: currentProvider) }
         if currentSession?.needsReloadOnDisplay == true { currentSession?.prepareForDisplay() }
         if !panel.isVisible { panel.prepareForPresentation() }
-        needsWebFocus = true
         if NSApp.isHidden { NSApp.unhide(nil) }
-        NSApp.activate()
-        focusChatWindow()
-        if NSApp.isActive { needsWebFocus = false }
+        activateChatWindow(.composer)
     }
 
-    private func focusChatWindow() {
+    private func activateChatWindow(_ target: FocusTarget) {
         cancelComposerFocus()
+        NSApp.activate()
+        if applicationFocus().active {
+            focusChatWindow(target)
+        } else {
+            focusOnActivation = target
+            focusChatWindow(.webView)
+        }
+    }
+
+    private func focusChatWindow(_ target: FocusTarget) {
         if let loginPopup {
             panel.orderFront(nil)
             loginPopup.show(relativeTo: panel)
         } else {
             panel.makeKeyAndOrderFront(nil)
-            panel.makeFirstResponder(currentSession?.webView)
-            if let currentSession, AXIsProcessTrusted() { requestComposerFocus(currentSession) }
+            guard let currentSession, currentSession.webView.pageFindBar == nil,
+                  panel.makeFirstResponder(currentSession.webView) else { return }
+            if target == .composer { requestComposerFocus(currentSession) }
         }
     }
 
     private func cancelComposerFocus() {
+        focusOnActivation = nil
         currentSession?.webDelegate.onFinish = nil
-        composerFocusTask?.cancel()
-        composerFocusTask = nil
     }
 
     private func requestComposerFocus(_ session: ProviderSession) {
@@ -214,30 +232,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             return
         }
-        guard canFocusComposer(session, in: activeWindow), let screen = NSScreen.screens.first else { return }
-        // AX screen coordinates start at the top left of the primary display.
-        var viewport = panel.convertToScreen(page.convert(page.bounds, to: nil))
-        viewport.origin.y = screen.frame.maxY - viewport.maxY
-        _ = page.accessibilityChildren()
-        composerFocusTask = Task { [weak self, weak session] in
-            let focused = await WebComposerFocus.focus(in: viewport) {
-                guard let self, let session else { return false }
-                return self.canFocusComposer(session, in: self.activeWindow)
+        guard let expectedPage = composerPage(for: session) else { return }
+        WebComposerFocus.focus(in: page, expectedPage: expectedPage) { result in
+            switch result {
+            case .success(let focused):
+                AppLog.hotkey.info("phase=composer-focus result=\(focused, privacy: .public)")
+            case .failure:
+                AppLog.hotkey.error("phase=composer-focus result=error")
             }
-            guard !Task.isCancelled else { return }
-            AppLog.hotkey.info("phase=composer-focus result=\(focused, privacy: .public)")
         }
     }
 
-    private var activeWindow: NSWindow? {
-        NSApp.isActive && !NSApp.isHidden ? NSApp.keyWindow : nil
-    }
-
-    func canFocusComposer(_ session: ProviderSession, in activeWindow: NSWindow?) -> Bool {
-        currentSession === session && loginPopup == nil && panel.isVisible && activeWindow === panel
-            && session.webView.pageFindBar == nil
-            && session.loadState == .loaded && !session.webView.isLoading
-            && LastPage.saved(from: session.webView.url, policy: session.policy) != nil
+    func composerPage(for session: ProviderSession) -> String? {
+        let focus = applicationFocus()
+        guard currentSession === session, loginPopup == nil, panel.isVisible, focus.active, focus.keyWindow === panel,
+              session.webView.pageFindBar == nil, session.loadState == .loaded, !session.webView.isLoading
+        else { return nil }
+        return LastPage.saved(from: session.webView.url, policy: session.policy)
     }
 
     func switchProvider(to provider: Provider) {
@@ -369,12 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         popup.panel.onBecomeKey = { [weak self] in self?.recordKeyLatency() }
         // A request can complete after the user has hidden the app; keep that popup hidden too.
-        if panel.isVisible, !NSApp.isHidden {
-            needsWebFocus = true
-            NSApp.activate()
-            focusChatWindow()
-            if NSApp.isActive { needsWebFocus = false }
-        }
+        if panel.isVisible, !NSApp.isHidden { activateChatWindow(.webView) }
         return popup.webView
     }
 
@@ -383,16 +389,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         loginPopup = nil
         popup?.dispose()
         if restoreFocus, panel?.isVisible == true, !NSApp.isHidden {
-            needsWebFocus = true
-            NSApp.activate()
-            focusChatWindow()
-            if NSApp.isActive { needsWebFocus = false }
+            activateChatWindow(.webView)
         }
     }
 
     private func hidePanel() {
         cancelComposerFocus()
-        needsWebFocus = false
         hotKeyStartedAt = nil
         currentSession?.saveCurrentPage()
         currentSession?.webView.pageFindBar?.close()
@@ -555,7 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                                        orderController: providerOrderWindow)
             settingsPopover = controller
         }
-        needsWebFocus = false
+        cancelComposerFocus()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard let button = self.statusItem?.button else { return }

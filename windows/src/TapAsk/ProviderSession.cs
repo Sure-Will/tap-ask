@@ -45,7 +45,7 @@ internal sealed class ProviderSession : IDisposable
         this.environment = environment;
         Provider = provider;
         Policy = new NavigationPolicy(provider, identities);
-        View = new WebView2 { Dock = DockStyle.Fill, Visible = false };
+        View = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = owner.BackColor };
     }
 
     public async Task InitializeAsync()
